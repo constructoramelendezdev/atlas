@@ -226,6 +226,7 @@ export function buildStore(
     deliverables,
     phases: workflowPhases.map((p) => ({ ...p })),
     templates,
+    assignments: [],
     weekDates,
     tlStart,
     tlEnd,

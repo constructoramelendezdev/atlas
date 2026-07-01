@@ -22,12 +22,30 @@ function countLeaves(nodes: WorkItem[]): { total: number; done: number; ms: numb
   return { total, done, ms };
 }
 
+interface EditorState {
+  mode: 'add' | 'edit';
+  itemId?: string;
+  parentId: string | null;
+  level: WorkItem['level'];
+  title: string;
+  start: string;
+  end: string;
+  isMilestone: boolean;
+}
+
 export default function ProjectDetail() {
   const params = useParams();
   const id = String(params.id);
-  const { store, openEditProject, toggleWorkItem, deleteWorkItem } = useStore();
+  const {
+    store, openEditProject, toggleWorkItem, deleteWorkItem, updateWorkItem, addWorkItem,
+    addAssignment, removeAssignment,
+  } = useStore();
   const proj = store.projects.find((p) => p.id === id);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [asgStaff, setAsgStaff] = useState('');
+  const [asgHours, setAsgHours] = useState('8');
+  const [asgPhase, setAsgPhase] = useState('');
 
   if (!proj) return <div style={{ padding: 40, color: '#a39e97' }}>Proyecto no encontrado.</div>;
 
@@ -46,6 +64,29 @@ export default function ProjectDetail() {
 
   const isOpen = (nid: string, def = false) => open[nid] ?? def;
   const toggle = (nid: string) => setOpen((o) => ({ ...o, [nid]: !isOpen(nid) }));
+
+  const childLevel = (l: WorkItem['level']): WorkItem['level'] =>
+    l === 'phase' ? 'subphase' : l === 'subphase' ? 'task' : 'subtask';
+  const openEdit = (n: WorkItem) =>
+    setEditor({ mode: 'edit', itemId: n.id, parentId: n.parentId, level: n.level, title: n.title, start: n.start || '', end: n.end || '', isMilestone: n.isMilestone });
+  const openAddChild = (n: WorkItem) =>
+    setEditor({ mode: 'add', parentId: n.id, level: childLevel(n.level), title: '', start: '', end: '', isMilestone: false });
+  const openAddPhase = () =>
+    setEditor({ mode: 'add', parentId: null, level: 'phase', title: '', start: '', end: '', isMilestone: false });
+  const saveEditor = () => {
+    if (!editor || !editor.title.trim()) return;
+    if (editor.mode === 'edit' && editor.itemId)
+      updateWorkItem(proj.id, editor.itemId, { title: editor.title, start: editor.start || null, end: editor.end || null, isMilestone: editor.isMilestone });
+    else addWorkItem(proj.id, editor.parentId, editor.level, editor.title, editor.start || null, editor.end || null);
+    setEditor(null);
+  };
+
+  const iconBtn = (bg: string, col: string): React.CSSProperties =>
+    ({ width: 26, height: 26, border: `1px solid ${bg}`, borderRadius: 7, background: '#fff', color: col, cursor: 'pointer', fontSize: 11, flex: '0 0 26px' });
+
+  const staffById = (sid: string) => store.staff.find((s) => s.id === sid);
+  const projAssignments = store.assignments.filter((a) => a.projectId === proj.id);
+  const phaseOptions = proj.tree.filter((n) => n.children.length || n.level === 'phase');
 
   const renderNode = (n: WorkItem, depth: number): React.ReactNode => {
     const hasKids = n.children.length > 0;
@@ -68,8 +109,9 @@ export default function ProjectDetail() {
               </div>
             </div>
             <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: cc.base, width: 38, textAlign: 'right' }}>{n.progress}%</span>
-            <button onClick={(e) => { e.stopPropagation(); deleteWorkItem(proj.id, n.id); }} title="Eliminar fase y su contenido"
-              style={{ width: 26, height: 26, border: '1px solid #EFE3E3', borderRadius: 7, background: '#fff', color: '#C0392B', cursor: 'pointer', fontSize: 11, flex: '0 0 26px' }}>✕</button>
+            <button onClick={(e) => { e.stopPropagation(); openAddChild(n); }} title="Agregar dentro" style={iconBtn('#E2E0DB', '#6b6760')}>+</button>
+            <button onClick={(e) => { e.stopPropagation(); openEdit(n); }} title="Editar" style={iconBtn('#E2E0DB', '#6b6760')}>✎</button>
+            <button onClick={(e) => { e.stopPropagation(); deleteWorkItem(proj.id, n.id); }} title="Eliminar y su contenido" style={iconBtn('#EFE3E3', '#C0392B')}>✕</button>
           </div>
           {opened && <div>{n.children.map((c) => renderNode(c, depth + 1))}</div>}
         </div>
@@ -90,7 +132,8 @@ export default function ProjectDetail() {
         </span>
         <span style={{ fontSize: 11, color: '#a39e97' }} className="mono">{n.end ? fmtShort(n.end) : ''}</span>
         {n.responsible && <span style={{ fontSize: 9.5, fontWeight: 700, color: cc.deep, background: cc.soft, borderRadius: 5, padding: '2px 6px' }}>{n.responsible.split(/[,\s]+/)[0]}</span>}
-        <button onClick={() => deleteWorkItem(proj.id, n.id)} title="Eliminar" style={{ width: 24, height: 24, border: '1px solid #EFE3E3', borderRadius: 7, background: '#fff', color: '#C0392B', cursor: 'pointer', fontSize: 10, flex: '0 0 24px' }}>✕</button>
+        <button onClick={() => openEdit(n)} title="Editar" style={iconBtn('#E2E0DB', '#6b6760')}>✎</button>
+        <button onClick={() => deleteWorkItem(proj.id, n.id)} title="Eliminar" style={iconBtn('#EFE3E3', '#C0392B')}>✕</button>
       </div>
     );
   };
@@ -162,8 +205,51 @@ export default function ProjectDetail() {
         </div>
       )}
 
+      {/* team / assignments */}
+      <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: '16px 18px', marginBottom: 20 }}>
+        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 12 }}>Equipo del proyecto</div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: projAssignments.length ? 14 : 0 }}>
+          <select value={asgStaff} onChange={(e) => setAsgStaff(e.target.value)} style={{ height: 36, minWidth: 180, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 10px', fontSize: 13, background: '#fff' }}>
+            <option value="">Elegir persona…</option>
+            {store.staff.map((s) => (<option key={s.id} value={s.id}>{s.name} · {s.role}</option>))}
+          </select>
+          <select value={asgPhase} onChange={(e) => setAsgPhase(e.target.value)} style={{ height: 36, minWidth: 160, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 10px', fontSize: 13, background: '#fff' }}>
+            <option value="">Proyecto completo</option>
+            {phaseOptions.map((n) => (<option key={n.id} value={n.id}>{n.title}</option>))}
+          </select>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <input value={asgHours} onChange={(e) => setAsgHours(e.target.value)} type="number" className="mono" style={{ width: 60, height: 36, border: '1px solid #E2E0DB', borderRadius: 8, textAlign: 'center', fontSize: 13 }} />
+            <span style={{ fontSize: 12, color: '#a39e97' }}>h/sem</span>
+          </div>
+          <button
+            onClick={() => { if (asgStaff) { addAssignment(proj.id, asgStaff, Number(asgHours) || 0, asgPhase || null); setAsgStaff(''); setAsgPhase(''); } }}
+            style={{ height: 36, padding: '0 14px', border: 'none', borderRadius: 8, background: ACCENT, color: '#fff', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
+          >
+            Asignar
+          </button>
+        </div>
+        {projAssignments.map((a) => {
+          const s = staffById(a.staffId);
+          if (!s) return null;
+          const phaseName = a.workItemId ? proj.tree.flatMap(function f(n): WorkItem[] { return [n, ...n.children.flatMap(f)]; }).find((n) => n.id === a.workItemId)?.title || '' : 'Proyecto completo';
+          return (
+            <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '8px 0', borderBottom: '1px solid #F4F2ED' }}>
+              <div style={{ width: 30, height: 30, borderRadius: '50%', background: s.color, color: '#fff', fontSize: 10, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 30px' }}>{s.initials}</div>
+              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12.5, fontWeight: 600 }}>{s.name}</div><div style={{ fontSize: 11, color: '#a39e97' }}>{s.role}</div></div>
+              <span style={{ fontSize: 11, color: '#8d8983' }}>{phaseName}</span>
+              <span className="mono" style={{ fontSize: 11.5, fontWeight: 700, color: cc.deep, background: cc.soft, borderRadius: 5, padding: '2px 7px' }}>{a.hoursPerWeek}h/sem</span>
+              <button onClick={() => removeAssignment(a.id)} title="Quitar del proyecto" style={iconBtn('#EFE3E3', '#C0392B')}>✕</button>
+            </div>
+          );
+        })}
+        {!projAssignments.length && <div style={{ fontSize: 12, color: '#a39e97' }}>Nadie asignado todavía.</div>}
+      </div>
+
       <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, overflow: 'hidden' }}>
-        <div style={{ padding: '15px 18px', borderBottom: '1px solid #ECEAE5', fontSize: 13, fontWeight: 700 }}>Fases, subfases y tareas (GDIS)</div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '15px 18px', borderBottom: '1px solid #ECEAE5' }}>
+          <div style={{ fontSize: 13, fontWeight: 700 }}>Fases, subfases y tareas</div>
+          <button onClick={openAddPhase} style={{ height: 32, padding: '0 12px', border: '1px solid #E2E0DB', borderRadius: 8, background: '#fff', fontSize: 12, fontWeight: 600, color: '#6b6760', cursor: 'pointer' }}>+ Fase</button>
+        </div>
         {proj.tree.length ? (
           proj.tree.map((n) => renderNode(n, 0))
         ) : (
@@ -172,6 +258,39 @@ export default function ProjectDetail() {
           </div>
         )}
       </div>
+
+      {editor && (
+        <div onClick={() => setEditor(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(20,18,16,.42)', backdropFilter: 'blur(2px)', zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: 16, padding: '24px 26px', width: 420, maxWidth: '94vw', boxShadow: '0 24px 70px rgba(0,0,0,.3)' }}>
+            <div style={{ fontSize: 16, fontWeight: 800, marginBottom: 16 }}>
+              {editor.mode === 'edit' ? 'Editar' : 'Agregar'} {editor.level === 'phase' ? 'fase' : editor.level === 'subphase' ? 'subfase' : 'tarea'}
+            </div>
+            <div style={{ display: 'grid', gap: 13 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Título</label>
+                <input value={editor.title} onChange={(e) => setEditor({ ...editor, title: e.target.value })} autoFocus style={{ width: '100%', height: 40, border: '1px solid #E2E0DB', borderRadius: 9, padding: '0 12px', fontSize: 13.5 }} />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Inicio</label>
+                  <input value={editor.start} onChange={(e) => setEditor({ ...editor, start: e.target.value })} type="date" style={{ width: '100%', height: 40, border: '1px solid #E2E0DB', borderRadius: 9, padding: '0 12px', fontSize: 13 }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Fin</label>
+                  <input value={editor.end} onChange={(e) => setEditor({ ...editor, end: e.target.value })} type="date" style={{ width: '100%', height: 40, border: '1px solid #E2E0DB', borderRadius: 9, padding: '0 12px', fontSize: 13 }} />
+                </div>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#6b6760', cursor: 'pointer' }}>
+                <input type="checkbox" checked={editor.isMilestone} onChange={(e) => setEditor({ ...editor, isMilestone: e.target.checked })} /> Es un hito (fecha única)
+              </label>
+            </div>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 20 }}>
+              <button onClick={() => setEditor(null)} style={{ height: 40, padding: '0 16px', border: '1px solid #E2E0DB', borderRadius: 9, background: '#fff', fontSize: 13, fontWeight: 600, color: '#6b6760', cursor: 'pointer' }}>Cancelar</button>
+              <button onClick={saveEditor} style={{ height: 40, padding: '0 18px', border: 'none', borderRadius: 9, background: ACCENT, color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>Guardar</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

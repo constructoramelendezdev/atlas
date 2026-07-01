@@ -86,13 +86,14 @@ function phasesFromTree(tree: WorkItem[]): Phase[] {
 export async function loadStore(sb: SupabaseClient | null): Promise<LoadResult> {
   if (!sb) return { store: buildSeedStore(), source: 'local' };
   try {
-    const [projRes, staffRes, wfRes, tplRes, wiRes, setRes] = await Promise.all([
+    const [projRes, staffRes, wfRes, tplRes, wiRes, setRes, asgRes] = await Promise.all([
       sb.from('projects').select('*').order('code', { ascending: true }),
       sb.from('staff').select('*').order('created_at', { ascending: true }),
       sb.from('workflow_phases').select('*').order('sort', { ascending: true }),
       sb.from('phase_templates').select('*').order('created_at', { ascending: true }),
       sb.from('work_items').select('*').order('sort', { ascending: true }),
       sb.from('settings').select('*'),
+      sb.from('assignments').select('*'),
     ]);
     if (projRes.error) throw projRes.error;
 
@@ -135,29 +136,59 @@ export async function loadStore(sb: SupabaseClient | null): Promise<LoadResult> 
     });
 
     const weekDates = currentWeeks();
-    const staff: Staff[] = (staffRes.data || []).map((s) => ({
-      id: s.id,
-      name: s.name,
-      role: s.role || 'Diseñador',
-      access: (s.access || 'staff') as Staff['access'],
-      color: s.color || '#52617A',
-      capacity: s.capacity ?? 42,
-      initials: (s.name || '?')
-        .trim()
-        .split(/\s+/)
-        .slice(0, 2)
-        .map((w: string) => w[0])
-        .join('')
-        .toUpperCase(),
-      email: s.email || '',
-      assign: [],
-      pct: weekDates.map(() => 0),
+    const assignments = (asgRes.data || []).map((a) => ({
+      id: a.id,
+      projectId: a.project_id,
+      staffId: a.staff_id,
+      workItemId: a.work_item_id,
+      hoursPerWeek: Number(a.hours_per_week) || 0,
     }));
+    const projById = new Map(projects.map((p) => [p.id, p]));
+    const wiTitleById = new Map<string, string>();
+    projects.forEach((p) => {
+      const walk = (arr: WorkItem[]) => arr.forEach((n) => { wiTitleById.set(n.id, n.title); walk(n.children); });
+      walk(p.tree);
+    });
+
+    const staff: Staff[] = (staffRes.data || []).map((s) => {
+      const capacity = s.capacity ?? 42;
+      const mine = assignments.filter((a) => a.staffId === s.id);
+      const assign = mine.map((a) => {
+        const pr = projById.get(a.projectId);
+        return {
+          pid: a.projectId,
+          code: pr?.code || '',
+          name: pr?.name || '—',
+          color: pr?.color || 'slate',
+          phase: a.workItemId ? wiTitleById.get(a.workItemId) || '' : 'Proyecto completo',
+          hours: weekDates.map(() => a.hoursPerWeek),
+        };
+      });
+      const totalH = mine.reduce((x, a) => x + a.hoursPerWeek, 0);
+      const util = capacity ? Math.round((totalH / capacity) * 100) : 0;
+      return {
+        id: s.id,
+        name: s.name,
+        role: s.role || 'Diseñador',
+        access: (s.access || 'staff') as Staff['access'],
+        color: s.color || '#52617A',
+        capacity,
+        initials: (s.name || '?').trim().split(/\s+/).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase(),
+        email: s.email || '',
+        assign,
+        pct: weekDates.map(() => util),
+      };
+    });
+    projects.forEach((p) => {
+      p.assigned = new Set(assignments.filter((a) => a.projectId === p.id).map((a) => a.staffId)).size;
+    });
 
     const templates: PhaseTemplate[] = (tplRes.data || []).map((t) => ({
       id: t.id,
       name: t.name,
       phases: Array.isArray(t.phases) ? t.phases : [],
+      kind: (t.kind as 'workflow' | 'schedule') || 'workflow',
+      nodes: Array.isArray(t.nodes) ? t.nodes : undefined,
     }));
 
     const settingRow = (setRes.data || []).find((r) => r.key === 'billable_hours_per_week');
@@ -175,6 +206,7 @@ export async function loadStore(sb: SupabaseClient | null): Promise<LoadResult> 
         deliverables: [],
         phases: (wfRes.data || []).map((w) => ({ key: w.key, name: w.name, w: Number(w.weight) })),
         templates,
+        assignments,
         weekDates,
         tlStart,
         tlEnd,

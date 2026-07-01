@@ -91,6 +91,16 @@ export interface PhaseTemplate {
   id: string;
   name: string;
   phases: { key: string; name: string; w: number }[];
+  kind?: 'workflow' | 'schedule';
+  nodes?: import('../import/parseSchedule').ParsedNode[]; // for kind='schedule'
+}
+
+export interface ProjectAssignment {
+  id: string;
+  projectId: string;
+  staffId: string;
+  workItemId: string | null; // null = whole project; else a phase/task
+  hoursPerWeek: number;
 }
 
 export interface Store {
@@ -100,6 +110,7 @@ export interface Store {
   deliverables: Deliverable[];
   phases: { key: string; name: string; w: number }[];
   templates: PhaseTemplate[];
+  assignments: ProjectAssignment[];
   weekDates: string[]; // ISO of the 9 capacity weeks
   tlStart: number; // timeline start (abs month)
   tlEnd: number; // timeline end (abs month)

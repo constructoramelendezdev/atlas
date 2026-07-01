@@ -19,10 +19,10 @@ import {
   updateRow,
 } from '@/lib/data/repository';
 import { buildSeedStore } from '@/lib/data/seed';
-import type { Staff, Store, WorkItem } from '@/lib/data/types';
-import { initials } from '@/lib/data/dates';
+import type { Staff, Store, WorkItem, WorkLevel } from '@/lib/data/types';
+import { initials, mfloat } from '@/lib/data/dates';
 import { ACCENT } from '@/lib/design/tokens';
-import type { ParsedSchedule } from '@/lib/import/parseSchedule';
+import type { ParsedNode, ParsedSchedule } from '@/lib/import/parseSchedule';
 
 export type ModalKind = 'project' | 'staff' | null;
 
@@ -86,6 +86,17 @@ interface StoreContextValue {
 
   toggleWorkItem: (projectId: string, itemId: string) => void;
   deleteWorkItem: (projectId: string, itemId: string) => void;
+  updateWorkItem: (projectId: string, itemId: string, patch: { title?: string; start?: string | null; end?: string | null; isMilestone?: boolean }) => void;
+  addWorkItem: (projectId: string, parentId: string | null, level: WorkLevel, title: string, start: string | null, end: string | null) => void;
+
+  addAssignment: (projectId: string, staffId: string, hoursPerWeek: number, workItemId: string | null) => void;
+  removeAssignment: (id: string) => void;
+
+  templatePreview: ParsedSchedule | null;
+  importTemplate: (file: File, code?: string) => Promise<void>;
+  clearTemplatePreview: () => void;
+  saveScheduleTemplate: (name: string, nodes: ParsedNode[]) => void;
+  useTemplateForProject: (templateId: string) => void;
 
   renamePhase: (idx: number, v: string) => void;
   setPhaseWeight: (idx: number, v: string) => void;
@@ -144,6 +155,44 @@ function recomputeProject(store: Store, projectId: string) {
     : 0;
 }
 
+// Rebuild a project's phase list (overview/strip bars) from its work-item tree.
+function rebuildPhases(store: Store, projectId: string) {
+  const p = store.projects.find((x) => x.id === projectId);
+  if (!p) return;
+  p.phases = p.tree
+    .filter((n) => n.start && n.end)
+    .map((n) => ({ key: n.title.slice(0, 6), name: n.title, start: n.start!, end: n.end!, sAbs: mfloat(n.start!), eAbs: mfloat(n.end!), progress: n.progress }));
+  if (p.phases.length) {
+    p.sAbs = Math.min(...p.phases.map((x) => x.sAbs));
+    p.eAbs = Math.max(...p.phases.map((x) => x.eAbs));
+    p.start = p.phases[0].start;
+    p.end = p.phases[p.phases.length - 1].end;
+  }
+}
+
+// Recompute per-staff utilization + project.assigned from store.assignments.
+function recomputeCapacity(store: Store) {
+  const byId = new Map(store.projects.map((p) => [p.id, p]));
+  const titleById = new Map<string, string>();
+  store.projects.forEach((p) => {
+    const walk = (arr: WorkItem[]) => arr.forEach((n) => { titleById.set(n.id, n.title); walk(n.children); });
+    walk(p.tree);
+  });
+  store.staff.forEach((s) => {
+    const mine = store.assignments.filter((a) => a.staffId === s.id);
+    s.assign = mine.map((a) => {
+      const pr = byId.get(a.projectId);
+      return { pid: a.projectId, code: pr?.code || '', name: pr?.name || '—', color: pr?.color || 'slate', phase: a.workItemId ? titleById.get(a.workItemId) || '' : 'Proyecto completo', hours: store.weekDates.map(() => a.hoursPerWeek) };
+    });
+    const total = mine.reduce((x, a) => x + a.hoursPerWeek, 0);
+    const util = s.capacity ? Math.round((total / s.capacity) * 100) : 0;
+    s.pct = store.weekDates.map(() => util);
+  });
+  store.projects.forEach((p) => {
+    p.assigned = new Set(store.assignments.filter((a) => a.projectId === p.id).map((a) => a.staffId)).size;
+  });
+}
+
 function nextCodeFrom(store: Store): string {
   const codes = store.projects.map((p) => parseInt(p.code)).filter((n) => !isNaN(n));
   return String(Math.max(25000, ...(codes.length ? codes : [25000])) + 1);
@@ -163,6 +212,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [importPreview, setImportPreview] = useState<ParsedSchedule | null>(null);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [templatePreview, setTemplatePreview] = useState<ParsedSchedule | null>(null);
 
   const [, setTick] = useState(0);
   const bump = useCallback(() => setTick((t) => t + 1), []);
@@ -376,13 +426,106 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const p = store.projects.find((x) => x.id === projectId);
       if (!p) return;
       removeNode(p.tree, itemId);
-      p.phases = p.phases.filter((ph) => p.tree.some((n) => n.title === ph.name));
       deleteRow(sb, 'work_items', { id: itemId }); // children cascade in DB
+      rebuildPhases(store, projectId);
       recomputeProject(store, projectId);
       bump();
     },
     [sb, store, bump],
   );
+
+  const updateWorkItem = useCallback(
+    (projectId: string, itemId: string, patch: { title?: string; start?: string | null; end?: string | null; isMilestone?: boolean }) => {
+      const p = store.projects.find((x) => x.id === projectId);
+      if (!p) return;
+      const n = findNode(p.tree, itemId);
+      if (!n) return;
+      if (patch.title !== undefined) n.title = patch.title;
+      if (patch.start !== undefined) n.start = patch.start || null;
+      if (patch.end !== undefined) n.end = patch.end || null;
+      if (patch.isMilestone !== undefined) n.isMilestone = patch.isMilestone;
+      updateRow(sb, 'work_items', { id: itemId }, { title: n.title, start_date: n.start, end_date: n.end, is_milestone: n.isMilestone });
+      rebuildPhases(store, projectId);
+      recomputeProject(store, projectId);
+      bump();
+    },
+    [sb, store, bump],
+  );
+
+  const addWorkItem = useCallback(
+    (projectId: string, parentId: string | null, level: WorkLevel, title: string, start: string | null, end: string | null) => {
+      const p = store.projects.find((x) => x.id === projectId);
+      if (!p || !title) return;
+      const id = crypto.randomUUID();
+      const node: WorkItem = { id, projectId, parentId, level, title, start, end, progress: 0, isMilestone: !!start && start === end, assignee: null, responsible: null, sort: 999, children: [] };
+      if (parentId) {
+        const parent = findNode(p.tree, parentId);
+        if (parent) parent.children.push(node);
+      } else p.tree.push(node);
+      insertRow(sb, 'work_items', { id, project_id: projectId, parent_id: parentId, level, title, start_date: start, end_date: end, is_milestone: node.isMilestone, sort: 999 });
+      rebuildPhases(store, projectId);
+      recomputeProject(store, projectId);
+      bump();
+    },
+    [sb, store, bump],
+  );
+
+  // ---- assignments ----
+  const addAssignment = useCallback(
+    (projectId: string, staffId: string, hoursPerWeek: number, workItemId: string | null) => {
+      const id = crypto.randomUUID();
+      store.assignments.push({ id, projectId, staffId, workItemId, hoursPerWeek });
+      insertRow(sb, 'assignments', { id, project_id: projectId, staff_id: staffId, work_item_id: workItemId, hours_per_week: hoursPerWeek });
+      recomputeCapacity(store);
+      bump();
+    },
+    [sb, store, bump],
+  );
+  const removeAssignment = useCallback(
+    (id: string) => {
+      store.assignments = store.assignments.filter((a) => a.id !== id);
+      deleteRow(sb, 'assignments', { id });
+      recomputeCapacity(store);
+      bump();
+    },
+    [sb, store, bump],
+  );
+
+  // ---- schedule templates from file ----
+  const importTemplate = useCallback(async (file: File, code = 'GDIS') => {
+    setImporting(true);
+    setImportError(null);
+    setTemplatePreview(null);
+    try {
+      const { parseScheduleFile } = await import('@/lib/import/parseScheduleClient');
+      const data = await parseScheduleFile(file, code);
+      if (!data.nodes.length) throw new Error(`No se encontraron elementos de "${code}" en el archivo.`);
+      setTemplatePreview(data);
+    } catch (e) {
+      setImportError((e as Error).message || 'No se pudo leer el archivo.');
+    } finally {
+      setImporting(false);
+    }
+  }, []);
+  const clearTemplatePreview = useCallback(() => { setTemplatePreview(null); setImportError(null); }, []);
+
+  const saveScheduleTemplate = useCallback((name: string, nodes: ParsedNode[]) => {
+    if (!name || !nodes.length) return;
+    const tpl = { id: crypto.randomUUID(), name, phases: [], kind: 'schedule' as const, nodes };
+    store.templates.push(tpl);
+    insertRow(sb, 'phase_templates', { name, kind: 'schedule', nodes, phases: [] });
+    setTemplatePreview(null);
+    bump();
+  }, [sb, store, bump]);
+
+  // Load a saved schedule template into the New Project import preview.
+  const useTemplateForProject = useCallback((templateId: string) => {
+    const t = store.templates.find((x) => x.id === templateId);
+    if (!t || t.kind !== 'schedule' || !t.nodes) return;
+    const count = (arr: ParsedNode[]): number => arr.reduce((a, n) => a + (n.children.length ? count(n.children) : 1), 0);
+    setImportPreview({ projectName: t.name, responsibleCode: 'GDIS', nodes: t.nodes, taskCount: count(t.nodes) });
+    setFormState((f) => ({ ...f, name: f.name || t.name }));
+  }, [store]);
 
   // ---- phase config (workflow_phases) ----
   const renamePhase = useCallback((idx: number, v: string) => {
@@ -439,7 +582,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       modal, form, importPreview, importing, importError,
       setForm, openModal, closeModal, openNewProject, openEditProject, openNewStaff, openEditStaff,
       importSchedule, clearImport, submitProject, submitStaff, deleteStaff,
-      toggleWorkItem, deleteWorkItem,
+      toggleWorkItem, deleteWorkItem, updateWorkItem, addWorkItem,
+      addAssignment, removeAssignment,
+      templatePreview, importTemplate, clearTemplatePreview, saveScheduleTemplate, useTemplateForProject,
       renamePhase, setPhaseWeight, removePhase, addPhase, applyTemplate, saveTemplate, setBillableHours,
       nextCode: () => nextCodeFrom(store),
       reload: () => void load(),
@@ -448,6 +593,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       store, loading, source, isAdmin, modal, form, importPreview, importing, importError,
       setForm, openModal, closeModal, openNewProject, openEditProject, openNewStaff, openEditStaff,
       importSchedule, clearImport, submitProject, submitStaff, deleteStaff, toggleWorkItem, deleteWorkItem,
+      updateWorkItem, addWorkItem, addAssignment, removeAssignment,
+      templatePreview, importTemplate, clearTemplatePreview, saveScheduleTemplate, useTemplateForProject,
       renamePhase, setPhaseWeight, removePhase, addPhase, applyTemplate, saveTemplate, setBillableHours, load,
     ],
   );

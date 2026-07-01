@@ -8,9 +8,10 @@ import { cancelBtn, inp, lbl, primaryBtn, xBtn } from './ui';
 
 export default function ModalLayer() {
   const {
-    modal, form, importPreview, importing, importError,
-    setForm, closeModal, submitProject, submitStaff, importSchedule, clearImport,
+    store, modal, form, importPreview, importing, importError,
+    setForm, closeModal, submitProject, submitStaff, importSchedule, clearImport, useTemplateForProject,
   } = useStore();
+  const scheduleTemplates = store.templates.filter((t) => t.kind === 'schedule');
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -122,6 +123,15 @@ export default function ModalLayer() {
                   )}
                   {importError && (
                     <div style={{ marginTop: 10, fontSize: 11.5, color: '#A8121A', background: '#FCE7E8', borderRadius: 8, padding: '9px 12px' }}>{importError}</div>
+                  )}
+                  {scheduleTemplates.length > 0 && (
+                    <div style={{ marginTop: 12 }}>
+                      <label style={lbl}>…o usa una plantilla de cronograma</label>
+                      <select defaultValue="" onChange={(e) => e.target.value && useTemplateForProject(e.target.value)} style={inp}>
+                        <option value="">Elegir plantilla…</option>
+                        {scheduleTemplates.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
+                      </select>
+                    </div>
                   )}
                 </div>
               )}

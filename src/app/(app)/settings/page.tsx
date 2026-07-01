@@ -1,9 +1,27 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useStore } from '@/state/store';
 import { ACCENT, ACCESS_ES, ACCESS_PILL, tripleForHex, type Access } from '@/lib/design/tokens';
 import { newActionBtn } from '@/components/ui';
+import type { ParsedNode } from '@/lib/import/parseSchedule';
+
+// filter a parsed tree by a set of excluded path-keys, applying title edits
+function filterNodes(nodes: ParsedNode[], path: string, excluded: Set<string>, edits: Record<string, string>): ParsedNode[] {
+  const out: ParsedNode[] = [];
+  nodes.forEach((n, i) => {
+    const key = path ? `${path}.${i}` : `${i}`;
+    if (excluded.has(key)) return;
+    out.push({ ...n, title: edits[key] ?? n.title, children: filterNodes(n.children, key, excluded, edits) });
+  });
+  return out;
+}
+function flatten(nodes: ParsedNode[], path = '', depth = 0): { key: string; node: ParsedNode; depth: number }[] {
+  return nodes.flatMap((n, i) => {
+    const key = path ? `${path}.${i}` : `${i}`;
+    return [{ key, node: n, depth }, ...flatten(n.children, key, depth + 1)];
+  });
+}
 
 export default function Settings() {
   const {
@@ -19,12 +37,21 @@ export default function Settings() {
     applyTemplate,
     saveTemplate,
     setBillableHours,
+    templatePreview,
+    importTemplate,
+    clearTemplatePreview,
+    saveScheduleTemplate,
+    importing,
   } = useStore();
 
   const [npKey, setNpKey] = useState('');
   const [npName, setNpName] = useState('');
   const [tplName, setTplName] = useState('');
   const [hours, setHours] = useState(String(store.billableHoursPerWeek));
+  const [schedName, setSchedName] = useState('');
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const badge: React.CSSProperties = { fontSize: 10, fontWeight: 800, color: '#fff', background: ACCENT, borderRadius: 6, padding: '4px 7px', flex: '0 0 auto', minWidth: 46, textAlign: 'center' };
   const addBtn: React.CSSProperties = { height: 38, padding: '0 14px', border: 'none', borderRadius: 9, background: ACCENT, color: '#fff', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' };
@@ -123,6 +150,56 @@ export default function Settings() {
             </div>
           )}
         </div>
+      </div>
+
+      {/* schedule templates from file */}
+      <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: 20, marginBottom: 18 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>Plantillas de cronograma (desde archivo)</div>
+            <div style={{ fontSize: 12, color: '#9a958e', marginTop: 2 }}>Sube un cronograma (PDF de MS Project). Revisa y elige qué fases, subfases y tareas incluir antes de guardar la plantilla.</div>
+          </div>
+          <input ref={fileRef} type="file" accept="application/pdf" style={{ display: 'none' }}
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) { setExcluded(new Set()); setEdits({}); void importTemplate(f, 'GDIS'); } }} />
+          <button onClick={() => fileRef.current?.click()} disabled={importing} style={{ ...addBtn, opacity: importing ? 0.6 : 1 }}>
+            {importing ? 'Leyendo…' : '⬆ Importar archivo'}
+          </button>
+        </div>
+
+        {/* existing schedule templates */}
+        {store.templates.filter((t) => t.kind === 'schedule').map((t) => (
+          <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 0', borderBottom: '1px solid #F4F2ED' }}>
+            <span style={{ fontSize: 9, fontWeight: 800, color: '#fff', background: ACCENT, borderRadius: 6, padding: '3px 7px' }}>PLANTILLA</span>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>{t.name}</div>
+            <span style={{ fontSize: 11, color: '#a39e97' }}>{(t.nodes || []).length} fases</span>
+          </div>
+        ))}
+
+        {/* review panel */}
+        {templatePreview && (
+          <div style={{ marginTop: 14, border: '1px dashed #D8D5CF', borderRadius: 12, padding: 14, background: '#FAFAF8' }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 4 }}>Revisar: {templatePreview.taskCount} tareas GDIS</div>
+            <div style={{ fontSize: 11.5, color: '#9a958e', marginBottom: 10 }}>Desmarca lo que no quieras incluir; edita los títulos si hace falta.</div>
+            <div style={{ maxHeight: 280, overflow: 'auto', marginBottom: 12 }}>
+              {flatten(templatePreview.nodes).map(({ key, node, depth }) => {
+                const off = excluded.has(key);
+                return (
+                  <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: `4px 0 4px ${depth * 20}px`, opacity: off ? 0.45 : 1 }}>
+                    <input type="checkbox" checked={!off} onChange={(e) => setExcluded((s) => { const n = new Set(s); if (e.target.checked) n.delete(key); else n.add(key); return n; })} />
+                    <input value={edits[key] ?? node.title} onChange={(e) => setEdits((m) => ({ ...m, [key]: e.target.value }))}
+                      style={{ flex: 1, height: 30, border: '1px solid #E7E5E0', borderRadius: 7, padding: '0 8px', fontSize: 12, fontWeight: depth === 0 ? 700 : 500, background: '#fff' }} />
+                    {node.isMilestone && <span style={{ fontSize: 9.5, color: '#9A5A00', background: '#FBEFD8', borderRadius: 5, padding: '2px 6px' }}>hito</span>}
+                  </div>
+                );
+              })}
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input value={schedName} onChange={(e) => setSchedName(e.target.value)} placeholder="Nombre de la plantilla (p. ej. Cronograma estándar)" style={{ flex: 1, height: 38, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 11px', fontSize: 13 }} />
+              <button onClick={() => { saveScheduleTemplate(schedName, filterNodes(templatePreview.nodes, '', excluded, edits)); setSchedName(''); }} style={addBtn}>Guardar plantilla</button>
+              <button onClick={clearTemplatePreview} style={applyBtn}>Cancelar</button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* staff */}
