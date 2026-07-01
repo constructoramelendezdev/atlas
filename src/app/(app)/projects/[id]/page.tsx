@@ -53,6 +53,25 @@ export default function ProjectDetail() {
 
   const rules = useMemo<ReturnType<typeof computeRules>>(() => (proj ? computeRules(proj.tree, TODAY) : new Map()), [proj]);
   const pendingReschedule = useMemo(() => (proj ? reschedulePatches(proj.tree, TODAY).length : 0), [proj]);
+  // NOTE: all hooks must run before the early return below (deleting a project
+  // makes `proj` undefined mid-render), so these are hoisted + null-safe.
+  const byId = useMemo(() => {
+    const m = new Map<string, WorkItem>();
+    const w = (a: WorkItem[]) => a.forEach((n) => { m.set(n.id, n); w(n.children); });
+    if (proj) w(proj.tree);
+    return m;
+  }, [proj]);
+  const allLeaves = useMemo(() => {
+    const out: WorkItem[] = [];
+    const walk = (arr: WorkItem[]) => arr.forEach((n) => (n.children.length ? walk(n.children) : out.push(n)));
+    if (proj) walk(proj.tree);
+    return out;
+  }, [proj]);
+  const statusCounts = useMemo(() => {
+    const c: Record<string, number> = {};
+    allLeaves.forEach((n) => { const s = rules.get(n.id)?.status; if (s) c[s] = (c[s] || 0) + 1; });
+    return c;
+  }, [allLeaves, rules]);
 
   if (!proj) return <div style={{ padding: 40, color: '#a39e97' }}>Proyecto no encontrado.</div>;
 
@@ -90,25 +109,12 @@ export default function ProjectDetail() {
     setEditor(null);
   };
 
-  // all leaf tasks (for the predecessor picker), excluding the item being edited
-  const allLeaves = useMemo(() => {
-    const out: WorkItem[] = [];
-    const walk = (arr: WorkItem[]) => arr.forEach((n) => (n.children.length ? walk(n.children) : out.push(n)));
-    walk(proj.tree);
-    return out;
-  }, [proj]);
-
   // status filter visibility
   const matchesFilter = (n: WorkItem): boolean => {
     if (statusFilter === 'all') return true;
     if (n.children.length) return n.children.some(matchesFilter);
     return rules.get(n.id)?.status === statusFilter;
   };
-  const statusCounts = useMemo(() => {
-    const c: Record<string, number> = {};
-    allLeaves.forEach((n) => { const s = rules.get(n.id)?.status; if (s) c[s] = (c[s] || 0) + 1; });
-    return c;
-  }, [allLeaves, rules]);
 
   const iconBtn = (bg: string, col: string): React.CSSProperties =>
     ({ width: 26, height: 26, border: `1px solid ${bg}`, borderRadius: 7, background: '#fff', color: col, cursor: 'pointer', fontSize: 11, flex: '0 0 26px' });
@@ -130,13 +136,6 @@ export default function ProjectDetail() {
       </span>
     );
   };
-
-  const byId = useMemo(() => {
-    const m = new Map<string, WorkItem>();
-    const w = (a: WorkItem[]) => a.forEach((n) => { m.set(n.id, n); w(n.children); });
-    w(proj.tree);
-    return m;
-  }, [proj]);
 
   const statusReason = (n: WorkItem): string => {
     const c = rules.get(n.id);
