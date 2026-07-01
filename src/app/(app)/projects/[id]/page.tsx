@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useStore } from '@/state/store';
 import { ACCENT, MW, TODAY, colf } from '@/lib/design/tokens';
 import { fmtShort, mfloat, monthCols as buildMonthCols } from '@/lib/data/dates';
@@ -38,9 +38,10 @@ interface EditorState {
 export default function ProjectDetail() {
   const params = useParams();
   const id = String(params.id);
+  const router = useRouter();
   const {
     store, openEditProject, toggleWorkItem, deleteWorkItem, updateWorkItem, addWorkItem,
-    addAssignment, removeAssignment, setDeps, applyReschedule,
+    addAssignment, removeAssignment, setDeps, applyReschedule, deleteProject,
   } = useStore();
   const proj = store.projects.find((p) => p.id === id);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -116,13 +117,56 @@ export default function ProjectDetail() {
   const projAssignments = store.assignments.filter((a) => a.projectId === proj.id);
   const phaseOptions = proj.tree.filter((n) => n.children.length || n.level === 'phase');
 
+  const durDays = (n: WorkItem) => (n.start && n.end ? Math.max(0, Math.round((Date.parse(n.end) - Date.parse(n.start)) / 86400000)) : null);
+  const dateChip = (n: WorkItem, big = false) => {
+    const overdue = rules.get(n.id)?.status === 'overdue';
+    const d = durDays(n);
+    if (!n.start && !n.end) return null;
+    return (
+      <span className="mono" title={overdue ? 'Fecha de fin vencida' : ''}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: big ? 11 : 10.5, fontWeight: 600, color: overdue ? '#9A1118' : '#6b6760', background: overdue ? '#FCE7E8' : '#F4F2ED', borderRadius: 6, padding: '2px 7px', whiteSpace: 'nowrap' }}>
+        {n.isMilestone ? (n.end ? fmtShort(n.end) : '—') : `${n.start ? fmtShort(n.start) : '—'} → ${n.end ? fmtShort(n.end) : '—'}`}
+        {!n.isMilestone && d !== null && <span style={{ color: '#a39e97', fontWeight: 500 }}>· {d}d</span>}
+      </span>
+    );
+  };
+
+  const byId = useMemo(() => {
+    const m = new Map<string, WorkItem>();
+    const w = (a: WorkItem[]) => a.forEach((n) => { m.set(n.id, n); w(n.children); });
+    w(proj.tree);
+    return m;
+  }, [proj]);
+
+  const statusReason = (n: WorkItem): string => {
+    const c = rules.get(n.id);
+    if (!c) return '';
+    if (c.status === 'blocked') {
+      const preds = (n.deps || []).map((d) => byId.get(d.id)).filter((p) => p && p.progress < 100).map((p) => p!.title);
+      return preds.length ? `Bloqueada por: ${preds.join(', ')}` : 'Bloqueada por una tarea previa';
+    }
+    if (c.status === 'overdue') return `Vencida — fin planeado ${n.end ? fmtShort(n.end) : ''}${c.delayDays ? ` · +${c.delayDays}d` : ''}`;
+    if (c.status === 'at_risk') return `En riesgo${c.delayDays ? ` · retraso proyectado ${c.delayDays}d` : ' · una predecesora se está atrasando'}`;
+    return STATUS_ES[c.status] + (c.delayDays ? ` · +${c.delayDays}d` : '');
+  };
+
   const statusBadge = (n: WorkItem) => {
     const c = rules.get(n.id);
     if (!c) return null;
     const [fg, bg] = STATUS_COLOR[c.status];
     return (
-      <span title={c.delayDays ? `Retraso proyectado: ${c.delayDays} días` : STATUS_ES[c.status]} style={{ fontSize: 9.5, fontWeight: 700, color: fg, background: bg, borderRadius: 5, padding: '2px 6px', flex: '0 0 auto', whiteSpace: 'nowrap' }}>
+      <span title={statusReason(n)} style={{ fontSize: 9.5, fontWeight: 700, color: fg, background: bg, borderRadius: 5, padding: '2px 6px', flex: '0 0 auto', whiteSpace: 'nowrap', cursor: 'default' }}>
         {STATUS_ES[c.status]}{c.delayDays ? ` +${c.delayDays}d` : ''}
+      </span>
+    );
+  };
+
+  const depsChip = (n: WorkItem) => {
+    if (!n.deps || !n.deps.length) return null;
+    const preds = n.deps.map((d) => byId.get(d.id)?.title).filter(Boolean);
+    return (
+      <span title={`Depende de: ${preds.join(', ')}`} style={{ fontSize: 9.5, fontWeight: 700, color: '#4F2A99', background: '#E8DEFA', borderRadius: 5, padding: '2px 6px', flex: '0 0 auto', cursor: 'default' }}>
+        🔗 {n.deps.length}
       </span>
     );
   };
@@ -141,7 +185,7 @@ export default function ProjectDetail() {
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13.5, fontWeight: depth === 0 ? 700 : 600 }}>{n.title}</div>
-              <div style={{ fontSize: 11, color: '#a39e97' }}>{n.start ? fmtShort(n.start) : '—'} – {n.end ? fmtShort(n.end) : '—'}</div>
+              <div style={{ marginTop: 3 }}>{dateChip(n, true)}</div>
             </div>
             <div style={{ width: 110 }}>
               <div style={{ height: 6, borderRadius: 4, background: '#EDEBE6', overflow: 'hidden' }}>
@@ -172,7 +216,8 @@ export default function ProjectDetail() {
           {n.title}
         </span>
         {statusBadge(n)}
-        <span style={{ fontSize: 11, color: '#a39e97' }} className="mono">{n.end ? fmtShort(n.end) : ''}</span>
+        {depsChip(n)}
+        {dateChip(n)}
         {n.responsible && <span style={{ fontSize: 9.5, fontWeight: 700, color: cc.deep, background: cc.soft, borderRadius: 5, padding: '2px 6px' }}>{n.responsible.split(/[,\s]+/)[0]}</span>}
         <button onClick={() => openEdit(n)} title="Editar" style={iconBtn('#E2E0DB', '#6b6760')}>✎</button>
         <button onClick={() => deleteWorkItem(proj.id, n.id)} title="Eliminar" style={iconBtn('#EFE3E3', '#C0392B')}>✕</button>
@@ -184,10 +229,17 @@ export default function ProjectDetail() {
     <div style={{ padding: '22px 24px 48px' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
         <div style={{ fontSize: 11, color: '#9a958e', fontWeight: 700, letterSpacing: 0.4 }}>RESUMEN DEL PROYECTO</div>
-        <button onClick={() => openEditProject(proj.id)} title="Editar código, nombre, cliente, color y estado"
-          style={{ height: 36, padding: '0 14px', border: '1px solid #E2E0DB', borderRadius: 9, background: '#fff', fontSize: 12.5, fontWeight: 600, color: '#1A1A1A', cursor: 'pointer' }}>
-          ⚙ Editar proyecto
-        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button onClick={() => openEditProject(proj.id)} title="Editar código, nombre, cliente, color y estado"
+            style={{ height: 36, padding: '0 14px', border: '1px solid #E2E0DB', borderRadius: 9, background: '#fff', fontSize: 12.5, fontWeight: 600, color: '#1A1A1A', cursor: 'pointer' }}>
+            ⚙ Editar proyecto
+          </button>
+          <button onClick={() => { if (confirm(`¿Eliminar el proyecto "${proj.name}" y todo su cronograma? Esta acción no se puede deshacer.`)) { deleteProject(proj.id); router.push('/'); } }}
+            title="Eliminar proyecto"
+            style={{ height: 36, padding: '0 14px', border: '1px solid #EFE3E3', borderRadius: 9, background: '#fff', fontSize: 12.5, fontWeight: 600, color: '#C0392B', cursor: 'pointer' }}>
+            🗑 Eliminar
+          </button>
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 14, marginBottom: 20 }}>

@@ -84,6 +84,7 @@ interface StoreContextValue {
   submitProject: () => Promise<string | null>;
   submitStaff: () => void;
   deleteStaff: (id: string) => void;
+  deleteProject: (id: string) => void;
 
   toggleWorkItem: (projectId: string, itemId: string) => void;
   deleteWorkItem: (projectId: string, itemId: string) => void;
@@ -224,7 +225,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [importError, setImportError] = useState<string | null>(null);
   const [templatePreview, setTemplatePreview] = useState<ParsedSchedule | null>(null);
 
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   const bump = useCallback(() => setTick((t) => t + 1), []);
 
   const load = useCallback(async () => {
@@ -360,17 +361,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       await load();
       return id;
     }
-    // Manual create (no schedule yet)
+    // Manual create (no schedule yet) — optimistic, insert with client id
     const id = crypto.randomUUID();
-    const { data } = sb
-      ? await sb.from('projects').insert({
-          code: f.code || nextCodeFrom(store), name: f.name, client: f.client || '—',
-          category: f.category || 'Residencial', color: f.color || 'red', status: 'Active',
-        }).select('id').single()
-      : { data: { id } };
+    const code = f.code || nextCodeFrom(store);
+    store.projects.unshift({
+      id, code, name: f.name, client: f.client || '—', cat: f.category || 'Residencial',
+      color: f.color || 'red', status: 'Active', start: '', end: '', sAbs: 0, eAbs: 0,
+      phases: [], overall: 0, assigned: 0, tree: [],
+    });
+    insertRow(sb, 'projects', {
+      id, code, name: f.name, client: f.client || '—',
+      category: f.category || 'Residencial', color: f.color || 'red', status: 'Active',
+    });
     setModal(null);
-    await load();
-    return (data?.id as string) || id;
+    bump();
+    return id;
   }, [form, importPreview, sb, store, bump, load]);
 
   // ---- staff ----
@@ -398,19 +403,30 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       email: f.email || '', assign: [], pct: store.weekDates.map(() => 0),
     };
     store.staff.push(st);
-    if (sb)
-      sb.from('staff').insert({
-        name: st.name, role: st.role, email: st.email, access: st.access,
-        capacity: st.capacity, color: st.color,
-      }).then(() => load(), () => {});
+    // insert WITH the client id so later edits/deletes match; optimistic, no reload
+    insertRow(sb, 'staff', {
+      id: st.id, name: st.name, role: st.role, email: st.email, access: st.access,
+      capacity: st.capacity, color: st.color,
+    });
     setModal(null);
     bump();
-  }, [form, sb, store, bump, load]);
+  }, [form, sb, store, bump]);
 
   const deleteStaff = useCallback(
     (id: string) => {
       store.staff = store.staff.filter((s) => s.id !== id);
       deleteRow(sb, 'staff', { id });
+      bump();
+    },
+    [sb, store, bump],
+  );
+
+  const deleteProject = useCallback(
+    (id: string) => {
+      store.projects = store.projects.filter((p) => p.id !== id);
+      store.assignments = store.assignments.filter((a) => a.projectId !== id);
+      deleteRow(sb, 'projects', { id }); // work_items + assignments cascade in DB
+      recomputeCapacity(store);
       bump();
     },
     [sb, store, bump],
@@ -659,7 +675,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       store, loading, source, currentUser: DEMO_USER, isAdmin,
       modal, form, importPreview, importing, importError,
       setForm, openModal, closeModal, openNewProject, openEditProject, openNewStaff, openEditStaff,
-      importSchedule, clearImport, submitProject, submitStaff, deleteStaff,
+      importSchedule, clearImport, submitProject, submitStaff, deleteStaff, deleteProject,
       toggleWorkItem, deleteWorkItem, updateWorkItem, addWorkItem,
       addAssignment, removeAssignment,
       setDeps, applyReschedule,
@@ -670,9 +686,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       reload: () => void load(),
     }),
     [
+      tick, // in-place store mutations bump this so consumers re-render immediately
       store, loading, source, isAdmin, modal, form, importPreview, importing, importError,
       setForm, openModal, closeModal, openNewProject, openEditProject, openNewStaff, openEditStaff,
-      importSchedule, clearImport, submitProject, submitStaff, deleteStaff, toggleWorkItem, deleteWorkItem,
+      importSchedule, clearImport, submitProject, submitStaff, deleteStaff, deleteProject, toggleWorkItem, deleteWorkItem,
       updateWorkItem, addWorkItem, addAssignment, removeAssignment,
       setDeps, applyReschedule, addRole, renameRole, deleteRole, setRolePhaseHours, setPhaseDefaultRole,
       templatePreview, importTemplate, clearTemplatePreview, saveScheduleTemplate, useTemplateForProject,

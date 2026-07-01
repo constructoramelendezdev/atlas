@@ -57,6 +57,13 @@ export default function Settings() {
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [newRole, setNewRole] = useState('');
+  const [section, setSection] = useState<'general' | 'phases' | 'roles' | 'personal'>('general');
+  const SECTIONS: { k: typeof section; label: string }[] = [
+    { k: 'general', label: 'General' },
+    { k: 'phases', label: 'Fases y plantillas' },
+    { k: 'roles', label: 'Roles' },
+    { k: 'personal', label: 'Personal' },
+  ];
   const fileRef = useRef<HTMLInputElement>(null);
   const rphOf = (role: string, key: string) => store.rolePhaseHours.find((r) => r.role === role && r.phaseKey === key)?.hours ?? '';
 
@@ -66,6 +73,19 @@ export default function Settings() {
 
   return (
     <div style={{ padding: '22px 24px 48px', maxWidth: 1100 }}>
+      <div style={{ display: 'flex', gap: 4, background: '#fff', border: '1px solid #E7E5E0', borderRadius: 11, padding: 4, marginBottom: 18, width: 'fit-content' }}>
+        {SECTIONS.map((t) => {
+          const on = section === t.k;
+          return (
+            <button key={t.k} onClick={() => setSection(t.k)}
+              style={{ border: 'none', background: on ? '#1A1A1A' : 'transparent', color: on ? '#fff' : '#6b6760', borderRadius: 8, padding: '8px 14px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {section === 'general' && (
       <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: 20, marginBottom: 18, display: 'flex', alignItems: 'center', gap: 16 }}>
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 14, fontWeight: 700 }}>Horas facturables por semana</div>
@@ -76,6 +96,9 @@ export default function Settings() {
         <span style={{ fontSize: 12, color: '#a39e97' }}>h/sem</span>
         <button onClick={() => setBillableHours(Number(hours))} style={addBtn}>Guardar</button>
       </div>
+      )}
+
+      {section === 'phases' && (<>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18, marginBottom: 18, alignItems: 'start' }}>
         {/* phases */}
         <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: 20 }}>
@@ -215,7 +238,9 @@ export default function Settings() {
         )}
       </div>
 
-      {/* roles + hours per phase */}
+      </>)}
+
+      {section === 'roles' && (
       <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: 20, marginBottom: 18 }}>
         <div style={{ fontSize: 14, fontWeight: 700 }}>Configuración por rol</div>
         <div style={{ fontSize: 12, color: '#9a958e', marginTop: 2, marginBottom: 14 }}>Renombra roles del equipo y define las horas semanales que cada rol dedica por fase (se usa para prellenar asignaciones).</div>
@@ -258,7 +283,9 @@ export default function Settings() {
         </div>
       </div>
 
-      {/* staff */}
+      )}
+
+      {section === 'personal' && (
       <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: 20 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
@@ -293,6 +320,7 @@ export default function Settings() {
           );
         })}
       </div>
+      )}
     </div>
   );
 }
