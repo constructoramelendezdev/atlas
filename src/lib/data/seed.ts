@@ -227,6 +227,8 @@ export function buildStore(
     phases: workflowPhases.map((p) => ({ ...p })),
     templates,
     assignments: [],
+    roles: ['Principal', 'Director de Proyecto', 'Arquitecto de Proyecto', 'Diseñador', 'Practicante'].map((name, i) => ({ id: 'r' + i, name, sort: i })),
+    rolePhaseHours: [],
     weekDates,
     tlStart,
     tlEnd,

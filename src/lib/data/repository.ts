@@ -43,6 +43,7 @@ function buildTree(rows: any[]): WorkItem[] {
       isMilestone: !!r.is_milestone,
       assignee: r.assignee_id,
       responsible: r.responsible,
+      deps: Array.isArray(r.deps) ? r.deps : [],
       sort: r.sort ?? 0,
       children: [],
     }),
@@ -86,7 +87,7 @@ function phasesFromTree(tree: WorkItem[]): Phase[] {
 export async function loadStore(sb: SupabaseClient | null): Promise<LoadResult> {
   if (!sb) return { store: buildSeedStore(), source: 'local' };
   try {
-    const [projRes, staffRes, wfRes, tplRes, wiRes, setRes, asgRes] = await Promise.all([
+    const [projRes, staffRes, wfRes, tplRes, wiRes, setRes, asgRes, rolesRes, rphRes] = await Promise.all([
       sb.from('projects').select('*').order('code', { ascending: true }),
       sb.from('staff').select('*').order('created_at', { ascending: true }),
       sb.from('workflow_phases').select('*').order('sort', { ascending: true }),
@@ -94,6 +95,8 @@ export async function loadStore(sb: SupabaseClient | null): Promise<LoadResult> 
       sb.from('work_items').select('*').order('sort', { ascending: true }),
       sb.from('settings').select('*'),
       sb.from('assignments').select('*'),
+      sb.from('roles').select('*').order('sort', { ascending: true }),
+      sb.from('role_phase_hours').select('*'),
     ]);
     if (projRes.error) throw projRes.error;
 
@@ -204,9 +207,11 @@ export async function loadStore(sb: SupabaseClient | null): Promise<LoadResult> 
         staff,
         milestones: [],
         deliverables: [],
-        phases: (wfRes.data || []).map((w) => ({ key: w.key, name: w.name, w: Number(w.weight) })),
+        phases: (wfRes.data || []).map((w) => ({ key: w.key, name: w.name, w: Number(w.weight), defaultRole: w.default_role || undefined })),
         templates,
         assignments,
+        roles: (rolesRes.data || []).map((r) => ({ id: r.id, name: r.name, sort: r.sort ?? 0 })),
+        rolePhaseHours: (rphRes.data || []).map((r) => ({ role: r.role, phaseKey: r.phase_key, hours: Number(r.hours) || 0 })),
         weekDates,
         tlStart,
         tlEnd,
@@ -259,22 +264,24 @@ export async function persistImportedProject(
   if (error) throw error;
   const projectId = data.id as string;
 
+  // pass 1: assign a uuid to each node + map its MS Project src-id
+  const idOf = new Map<ParsedNode, string>();
+  const bySrc = new Map<string, string>();
+  const walkIds = (arr: ParsedNode[]) => arr.forEach((n) => { const u = crypto.randomUUID(); idOf.set(n, u); if (n.srcId) bySrc.set(n.srcId, u); walkIds(n.children); });
+  walkIds(nodes);
+
+  // pass 2: flatten with resolved dependencies
   const flat: Record<string, unknown>[] = [];
   const walk = (arr: ParsedNode[], parentId: string | null) => {
     arr.forEach((n, i) => {
-      const id = crypto.randomUUID();
+      const id = idOf.get(n)!;
+      const deps = (n.deps || [])
+        .map((d) => ({ id: bySrc.get(d.srcId), type: d.type, lag: d.lag }))
+        .filter((d) => d.id);
       flat.push({
-        id,
-        project_id: projectId,
-        parent_id: parentId,
-        level: n.level,
-        title: n.title,
-        start_date: n.start,
-        end_date: n.end,
-        progress: 0,
-        is_milestone: n.isMilestone,
-        responsible: n.responsible,
-        sort: i,
+        id, project_id: projectId, parent_id: parentId, level: n.level, title: n.title,
+        start_date: n.start, end_date: n.end, progress: 0, is_milestone: n.isMilestone,
+        responsible: n.responsible, deps, sort: i,
       });
       walk(n.children, id);
     });

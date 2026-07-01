@@ -19,10 +19,11 @@ import {
   updateRow,
 } from '@/lib/data/repository';
 import { buildSeedStore } from '@/lib/data/seed';
-import type { Staff, Store, WorkItem, WorkLevel } from '@/lib/data/types';
+import type { Role, Staff, Store, WorkDep, WorkItem, WorkLevel } from '@/lib/data/types';
 import { initials, mfloat } from '@/lib/data/dates';
-import { ACCENT } from '@/lib/design/tokens';
+import { ACCENT, TODAY } from '@/lib/design/tokens';
 import type { ParsedNode, ParsedSchedule } from '@/lib/import/parseSchedule';
+import { reschedulePatches } from '@/lib/pm/rules';
 
 export type ModalKind = 'project' | 'staff' | null;
 
@@ -91,6 +92,15 @@ interface StoreContextValue {
 
   addAssignment: (projectId: string, staffId: string, hoursPerWeek: number, workItemId: string | null) => void;
   removeAssignment: (id: string) => void;
+
+  setDeps: (projectId: string, itemId: string, deps: WorkDep[]) => void;
+  applyReschedule: (projectId: string) => void;
+
+  addRole: (name: string) => void;
+  renameRole: (id: string, name: string) => void;
+  deleteRole: (id: string) => void;
+  setRolePhaseHours: (role: string, phaseKey: string, hours: number) => void;
+  setPhaseDefaultRole: (idx: number, role: string) => void;
 
   templatePreview: ParsedSchedule | null;
   importTemplate: (file: File, code?: string) => Promise<void>;
@@ -457,7 +467,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const p = store.projects.find((x) => x.id === projectId);
       if (!p || !title) return;
       const id = crypto.randomUUID();
-      const node: WorkItem = { id, projectId, parentId, level, title, start, end, progress: 0, isMilestone: !!start && start === end, assignee: null, responsible: null, sort: 999, children: [] };
+      const node: WorkItem = { id, projectId, parentId, level, title, start, end, progress: 0, isMilestone: !!start && start === end, assignee: null, responsible: null, deps: [], sort: 999, children: [] };
       if (parentId) {
         const parent = findNode(p.tree, parentId);
         if (parent) parent.children.push(node);
@@ -490,6 +500,74 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     },
     [sb, store, bump],
   );
+
+  // ---- dependencies + reschedule ----
+  const setDeps = useCallback(
+    (projectId: string, itemId: string, deps: WorkDep[]) => {
+      const p = store.projects.find((x) => x.id === projectId);
+      if (!p) return;
+      const n = findNode(p.tree, itemId);
+      if (!n) return;
+      n.deps = deps;
+      updateRow(sb, 'work_items', { id: itemId }, { deps });
+      bump();
+    },
+    [sb, store, bump],
+  );
+
+  const applyReschedule = useCallback(
+    (projectId: string) => {
+      const p = store.projects.find((x) => x.id === projectId);
+      if (!p) return;
+      const patches = reschedulePatches(p.tree, TODAY);
+      patches.forEach((patch) => {
+        const n = findNode(p.tree, patch.id);
+        if (!n) return;
+        n.start = patch.start;
+        n.end = patch.end;
+        updateRow(sb, 'work_items', { id: n.id }, { start_date: n.start, end_date: n.end });
+      });
+      rebuildPhases(store, projectId);
+      recomputeProject(store, projectId);
+      bump();
+    },
+    [sb, store, bump],
+  );
+
+  // ---- roles + role config ----
+  const addRole = useCallback((name: string) => {
+    if (!name.trim() || store.roles.some((r) => r.name === name)) return;
+    const role: Role = { id: crypto.randomUUID(), name: name.trim(), sort: store.roles.length };
+    store.roles.push(role);
+    insertRow(sb, 'roles', { name: role.name, sort: role.sort });
+    bump();
+  }, [sb, store, bump]);
+  const renameRole = useCallback((id: string, name: string) => {
+    const r = store.roles.find((x) => x.id === id);
+    if (!r || !name.trim()) return;
+    const old = r.name;
+    r.name = name.trim();
+    updateRow(sb, 'roles', { id }, { name: r.name });
+    // propagate to staff with the old role name
+    store.staff.forEach((s) => { if (s.role === old) { s.role = r.name; updateRow(sb, 'staff', { id: s.id }, { role: r.name }); } });
+    bump();
+  }, [sb, store, bump]);
+  const deleteRole = useCallback((id: string) => {
+    store.roles = store.roles.filter((x) => x.id !== id);
+    deleteRow(sb, 'roles', { id });
+    bump();
+  }, [sb, store, bump]);
+  const setRolePhaseHours = useCallback((role: string, phaseKey: string, hours: number) => {
+    const ex = store.rolePhaseHours.find((r) => r.role === role && r.phaseKey === phaseKey);
+    if (ex) ex.hours = hours; else store.rolePhaseHours.push({ role, phaseKey, hours });
+    if (sb) sb.from('role_phase_hours').upsert({ role, phase_key: phaseKey, hours }, { onConflict: 'role,phase_key' }).then(() => {}, () => {});
+    bump();
+  }, [sb, store, bump]);
+  const setPhaseDefaultRole = useCallback((idx: number, role: string) => {
+    store.phases[idx].defaultRole = role || undefined;
+    updateRow(sb, 'workflow_phases', { key: store.phases[idx].key }, { default_role: role || null });
+    bump();
+  }, [sb, store, bump]);
 
   // ---- schedule templates from file ----
   const importTemplate = useCallback(async (file: File, code = 'GDIS') => {
@@ -584,6 +662,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       importSchedule, clearImport, submitProject, submitStaff, deleteStaff,
       toggleWorkItem, deleteWorkItem, updateWorkItem, addWorkItem,
       addAssignment, removeAssignment,
+      setDeps, applyReschedule,
+      addRole, renameRole, deleteRole, setRolePhaseHours, setPhaseDefaultRole,
       templatePreview, importTemplate, clearTemplatePreview, saveScheduleTemplate, useTemplateForProject,
       renamePhase, setPhaseWeight, removePhase, addPhase, applyTemplate, saveTemplate, setBillableHours,
       nextCode: () => nextCodeFrom(store),
@@ -594,6 +674,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setForm, openModal, closeModal, openNewProject, openEditProject, openNewStaff, openEditStaff,
       importSchedule, clearImport, submitProject, submitStaff, deleteStaff, toggleWorkItem, deleteWorkItem,
       updateWorkItem, addWorkItem, addAssignment, removeAssignment,
+      setDeps, applyReschedule, addRole, renameRole, deleteRole, setRolePhaseHours, setPhaseDefaultRole,
       templatePreview, importTemplate, clearTemplatePreview, saveScheduleTemplate, useTemplateForProject,
       renamePhase, setPhaseWeight, removePhase, addPhase, applyTemplate, saveTemplate, setBillableHours, load,
     ],

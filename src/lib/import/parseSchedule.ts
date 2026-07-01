@@ -16,6 +16,13 @@ export interface Frag {
   s: string;
 }
 
+export type DepType = 'FS' | 'SS' | 'FF' | 'SF';
+export interface Dep {
+  srcId: string; // MS Project row id of the predecessor (resolved to a uuid on persist)
+  type: DepType;
+  lag: number; // days
+}
+
 export interface ParsedNode {
   title: string;
   level: 'phase' | 'subphase' | 'task' | 'subtask';
@@ -24,6 +31,8 @@ export interface ParsedNode {
   durationDays: number | null;
   isMilestone: boolean;
   responsible: string;
+  srcId: string; // MS Project row id
+  deps: Dep[]; // predecessors (only those also imported)
   children: ParsedNode[];
 }
 
@@ -35,16 +44,32 @@ export interface ParsedSchedule {
 }
 
 interface Row {
+  id: string;
   name: string;
   nameX: number | null;
   durStart: string;
   fin: string;
+  pred: string;
   resp: string;
   level: number;
   start: string | null;
   end: string | null;
   dur: number | null;
   path: number[];
+}
+
+const DEP_TYPE: Record<string, DepType> = { FC: 'FS', CC: 'SS', FF: 'FF', CF: 'SF' };
+function parsePred(s: string): Dep[] {
+  return (s || '')
+    .split(/[;,]/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((tok) => {
+      const m = tok.match(/^(\d+)\s*(FC|CC|FF|CF)?\s*([+-]\s*\d+)?/i);
+      if (!m) return null;
+      return { srcId: m[1], type: DEP_TYPE[(m[2] || 'FC').toUpperCase()] || 'FS', lag: m[3] ? parseInt(m[3].replace(/\s/g, ''), 10) : 0 };
+    })
+    .filter((d): d is Dep => !!d);
 }
 
 const LEVELS = ['phase', 'subphase', 'task', 'subtask'] as const;
@@ -135,7 +160,7 @@ export function scheduleFromPages(pages: Frag[][], responsibleCode = 'GDIS'): Pa
     }
 
     for (const c of clusters) {
-      const cell = { id: '', name: '', nameX: null as number | null, dur: '', com: '', fin: '', resp: '' };
+      const cell = { id: '', name: '', nameX: null as number | null, dur: '', com: '', fin: '', pred: '', resp: '' };
       for (const f of c.items.sort((a, b) => a.x - b.x)) {
         const field = fieldAt(f.x);
         if (field === 'name') {
@@ -145,18 +170,20 @@ export function scheduleFromPages(pages: Frag[][], responsibleCode = 'GDIS'): Pa
         else if (field === 'dur') cell.dur += ' ' + f.s;
         else if (field === 'com') cell.com += ' ' + f.s;
         else if (field === 'fin') cell.fin += ' ' + f.s;
+        else if (field === 'pred') cell.pred += ' ' + f.s;
         else if (field === 'resp') cell.resp += ' ' + f.s;
-        // 'pred' ignored
       }
       const idDigits = (cell.id.match(/\d+/) || [])[0];
       if (!idDigits || !cell.name.trim()) continue;
       if (rows.length === 0 && cell.name.toUpperCase().includes('PROYECTO')) projectName = cell.name;
       const startCell = cell.com.trim() || cell.dur; // start date is in Comienzo, or merged into Duración
       rows.push({
+        id: idDigits,
         name: cell.name.replace(/^[^\p{L}\d]+/u, '').trim(),
         nameX: cell.nameX,
         durStart: cell.dur,
         fin: cell.fin,
+        pred: cell.pred.trim(),
         resp: cell.resp.trim(),
         level: 0,
         start: lastDate(startCell),
@@ -205,6 +232,9 @@ export function scheduleFromPages(pages: Frag[][], responsibleCode = 'GDIS'): Pa
       r.path.forEach((a) => keep.add(a));
     }
   });
+  // src-ids of kept rows, so cross-team dependencies can be dropped
+  const keptSrcIds = new Set<string>();
+  rows.forEach((r, i) => { if (keep.has(i)) keptSrcIds.add(r.id); });
 
   const roots: ParsedNode[] = [];
   const nodeStack: { level: number; node: ParsedNode }[] = [];
@@ -223,6 +253,8 @@ export function scheduleFromPages(pages: Frag[][], responsibleCode = 'GDIS'): Pa
       durationDays: r.dur,
       isMilestone: isMs,
       responsible: r.resp,
+      srcId: r.id,
+      deps: parsePred(r.pred).filter((d) => keptSrcIds.has(d.srcId)),
       children: [],
     };
     while (nodeStack.length && nodeStack[nodeStack.length - 1].level >= r.level) nodeStack.pop();

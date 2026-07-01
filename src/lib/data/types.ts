@@ -11,6 +11,12 @@ export interface Phase {
 }
 
 export type WorkLevel = 'phase' | 'subphase' | 'task' | 'subtask';
+export type DepType = 'FS' | 'SS' | 'FF' | 'SF';
+export interface WorkDep {
+  id: string; // predecessor work_item id
+  type: DepType;
+  lag: number; // days
+}
 
 export interface WorkItem {
   id: string;
@@ -24,8 +30,20 @@ export interface WorkItem {
   isMilestone: boolean;
   assignee: string | null;
   responsible: string | null;
+  deps: WorkDep[];
   sort: number;
   children: WorkItem[];
+}
+
+export interface Role {
+  id: string;
+  name: string;
+  sort: number;
+}
+export interface RolePhaseHours {
+  role: string;
+  phaseKey: string;
+  hours: number;
 }
 
 export interface Project {
@@ -108,9 +126,11 @@ export interface Store {
   staff: Staff[];
   milestones: Milestone[];
   deliverables: Deliverable[];
-  phases: { key: string; name: string; w: number }[];
+  phases: { key: string; name: string; w: number; defaultRole?: string }[];
   templates: PhaseTemplate[];
   assignments: ProjectAssignment[];
+  roles: Role[];
+  rolePhaseHours: RolePhaseHours[];
   weekDates: string[]; // ISO of the 9 capacity weeks
   tlStart: number; // timeline start (abs month)
   tlEnd: number; // timeline end (abs month)

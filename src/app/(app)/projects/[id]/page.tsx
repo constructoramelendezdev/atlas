@@ -1,11 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useStore } from '@/state/store';
 import { ACCENT, MW, TODAY, colf } from '@/lib/design/tokens';
 import { fmtShort, mfloat, monthCols as buildMonthCols } from '@/lib/data/dates';
-import type { WorkItem } from '@/lib/data/types';
+import type { WorkDep, WorkItem } from '@/lib/data/types';
+import { computeRules, reschedulePatches, STATUS_COLOR, STATUS_ES, type TaskStatus } from '@/lib/pm/rules';
 
 function countLeaves(nodes: WorkItem[]): { total: number; done: number; ms: number } {
   let total = 0, done = 0, ms = 0;
@@ -31,6 +32,7 @@ interface EditorState {
   start: string;
   end: string;
   isMilestone: boolean;
+  deps: string[]; // predecessor item ids
 }
 
 export default function ProjectDetail() {
@@ -38,7 +40,7 @@ export default function ProjectDetail() {
   const id = String(params.id);
   const {
     store, openEditProject, toggleWorkItem, deleteWorkItem, updateWorkItem, addWorkItem,
-    addAssignment, removeAssignment,
+    addAssignment, removeAssignment, setDeps, applyReschedule,
   } = useStore();
   const proj = store.projects.find((p) => p.id === id);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -46,6 +48,10 @@ export default function ProjectDetail() {
   const [asgStaff, setAsgStaff] = useState('');
   const [asgHours, setAsgHours] = useState('8');
   const [asgPhase, setAsgPhase] = useState('');
+  const [statusFilter, setStatusFilter] = useState<TaskStatus | 'all'>('all');
+
+  const rules = useMemo<ReturnType<typeof computeRules>>(() => (proj ? computeRules(proj.tree, TODAY) : new Map()), [proj]);
+  const pendingReschedule = useMemo(() => (proj ? reschedulePatches(proj.tree, TODAY).length : 0), [proj]);
 
   if (!proj) return <div style={{ padding: 40, color: '#a39e97' }}>Proyecto no encontrado.</div>;
 
@@ -68,18 +74,40 @@ export default function ProjectDetail() {
   const childLevel = (l: WorkItem['level']): WorkItem['level'] =>
     l === 'phase' ? 'subphase' : l === 'subphase' ? 'task' : 'subtask';
   const openEdit = (n: WorkItem) =>
-    setEditor({ mode: 'edit', itemId: n.id, parentId: n.parentId, level: n.level, title: n.title, start: n.start || '', end: n.end || '', isMilestone: n.isMilestone });
+    setEditor({ mode: 'edit', itemId: n.id, parentId: n.parentId, level: n.level, title: n.title, start: n.start || '', end: n.end || '', isMilestone: n.isMilestone, deps: (n.deps || []).map((d) => d.id) });
   const openAddChild = (n: WorkItem) =>
-    setEditor({ mode: 'add', parentId: n.id, level: childLevel(n.level), title: '', start: '', end: '', isMilestone: false });
+    setEditor({ mode: 'add', parentId: n.id, level: childLevel(n.level), title: '', start: '', end: '', isMilestone: false, deps: [] });
   const openAddPhase = () =>
-    setEditor({ mode: 'add', parentId: null, level: 'phase', title: '', start: '', end: '', isMilestone: false });
+    setEditor({ mode: 'add', parentId: null, level: 'phase', title: '', start: '', end: '', isMilestone: false, deps: [] });
   const saveEditor = () => {
     if (!editor || !editor.title.trim()) return;
-    if (editor.mode === 'edit' && editor.itemId)
+    if (editor.mode === 'edit' && editor.itemId) {
       updateWorkItem(proj.id, editor.itemId, { title: editor.title, start: editor.start || null, end: editor.end || null, isMilestone: editor.isMilestone });
-    else addWorkItem(proj.id, editor.parentId, editor.level, editor.title, editor.start || null, editor.end || null);
+      const deps: WorkDep[] = editor.deps.map((pid) => ({ id: pid, type: 'FS', lag: 0 }));
+      setDeps(proj.id, editor.itemId, deps);
+    } else addWorkItem(proj.id, editor.parentId, editor.level, editor.title, editor.start || null, editor.end || null);
     setEditor(null);
   };
+
+  // all leaf tasks (for the predecessor picker), excluding the item being edited
+  const allLeaves = useMemo(() => {
+    const out: WorkItem[] = [];
+    const walk = (arr: WorkItem[]) => arr.forEach((n) => (n.children.length ? walk(n.children) : out.push(n)));
+    walk(proj.tree);
+    return out;
+  }, [proj]);
+
+  // status filter visibility
+  const matchesFilter = (n: WorkItem): boolean => {
+    if (statusFilter === 'all') return true;
+    if (n.children.length) return n.children.some(matchesFilter);
+    return rules.get(n.id)?.status === statusFilter;
+  };
+  const statusCounts = useMemo(() => {
+    const c: Record<string, number> = {};
+    allLeaves.forEach((n) => { const s = rules.get(n.id)?.status; if (s) c[s] = (c[s] || 0) + 1; });
+    return c;
+  }, [allLeaves, rules]);
 
   const iconBtn = (bg: string, col: string): React.CSSProperties =>
     ({ width: 26, height: 26, border: `1px solid ${bg}`, borderRadius: 7, background: '#fff', color: col, cursor: 'pointer', fontSize: 11, flex: '0 0 26px' });
@@ -88,7 +116,19 @@ export default function ProjectDetail() {
   const projAssignments = store.assignments.filter((a) => a.projectId === proj.id);
   const phaseOptions = proj.tree.filter((n) => n.children.length || n.level === 'phase');
 
+  const statusBadge = (n: WorkItem) => {
+    const c = rules.get(n.id);
+    if (!c) return null;
+    const [fg, bg] = STATUS_COLOR[c.status];
+    return (
+      <span title={c.delayDays ? `Retraso proyectado: ${c.delayDays} días` : STATUS_ES[c.status]} style={{ fontSize: 9.5, fontWeight: 700, color: fg, background: bg, borderRadius: 5, padding: '2px 6px', flex: '0 0 auto', whiteSpace: 'nowrap' }}>
+        {STATUS_ES[c.status]}{c.delayDays ? ` +${c.delayDays}d` : ''}
+      </span>
+    );
+  };
+
   const renderNode = (n: WorkItem, depth: number): React.ReactNode => {
+    if (!matchesFilter(n)) return null;
     const hasKids = n.children.length > 0;
     const opened = isOpen(n.id, depth === 0);
     if (hasKids) {
@@ -109,6 +149,7 @@ export default function ProjectDetail() {
               </div>
             </div>
             <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: cc.base, width: 38, textAlign: 'right' }}>{n.progress}%</span>
+            {statusBadge(n)}
             <button onClick={(e) => { e.stopPropagation(); openAddChild(n); }} title="Agregar dentro" style={iconBtn('#E2E0DB', '#6b6760')}>+</button>
             <button onClick={(e) => { e.stopPropagation(); openEdit(n); }} title="Editar" style={iconBtn('#E2E0DB', '#6b6760')}>✎</button>
             <button onClick={(e) => { e.stopPropagation(); deleteWorkItem(proj.id, n.id); }} title="Eliminar y su contenido" style={iconBtn('#EFE3E3', '#C0392B')}>✕</button>
@@ -127,9 +168,10 @@ export default function ProjectDetail() {
             {n.progress >= 100 ? '✓' : ''}
           </button>
         )}
-        <span style={{ fontSize: 12.5, fontWeight: 500, flex: 1, ...(n.progress >= 100 && !n.isMilestone ? { color: '#a8a39c', textDecoration: 'line-through' } : { color: '#1A1A1A' }) }}>
+        <span style={{ fontSize: 12.5, fontWeight: 500, flex: 1, minWidth: 0, ...(n.progress >= 100 && !n.isMilestone ? { color: '#a8a39c', textDecoration: 'line-through' } : { color: '#1A1A1A' }) }}>
           {n.title}
         </span>
+        {statusBadge(n)}
         <span style={{ fontSize: 11, color: '#a39e97' }} className="mono">{n.end ? fmtShort(n.end) : ''}</span>
         {n.responsible && <span style={{ fontSize: 9.5, fontWeight: 700, color: cc.deep, background: cc.soft, borderRadius: 5, padding: '2px 6px' }}>{n.responsible.split(/[,\s]+/)[0]}</span>}
         <button onClick={() => openEdit(n)} title="Editar" style={iconBtn('#E2E0DB', '#6b6760')}>✎</button>
@@ -246,9 +288,32 @@ export default function ProjectDetail() {
       </div>
 
       <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, overflow: 'hidden' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '15px 18px', borderBottom: '1px solid #ECEAE5' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '13px 18px', borderBottom: '1px solid #ECEAE5', flexWrap: 'wrap' }}>
           <div style={{ fontSize: 13, fontWeight: 700 }}>Fases, subfases y tareas</div>
-          <button onClick={openAddPhase} style={{ height: 32, padding: '0 12px', border: '1px solid #E2E0DB', borderRadius: 8, background: '#fff', fontSize: 12, fontWeight: 600, color: '#6b6760', cursor: 'pointer' }}>+ Fase</button>
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginLeft: 6 }}>
+            {(['all', 'overdue', 'blocked', 'at_risk', 'in_progress', 'ready', 'done'] as const).map((s) => {
+              const n = s === 'all' ? allLeaves.length : statusCounts[s] || 0;
+              if (s !== 'all' && !n) return null;
+              const on = statusFilter === s;
+              const label = s === 'all' ? 'Todas' : STATUS_ES[s as TaskStatus];
+              return (
+                <button key={s} onClick={() => setStatusFilter(s)}
+                  style={{ border: '1px solid ' + (on ? '#1A1A1A' : '#E7E5E0'), background: on ? '#1A1A1A' : '#fff', color: on ? '#fff' : '#6b6760', borderRadius: 7, padding: '4px 9px', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}>
+                  {label} <span style={{ opacity: 0.6 }}>{n}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+            {pendingReschedule > 0 && (
+              <button onClick={() => { if (confirm(`Reprogramar ${pendingReschedule} tarea(s) según sus dependencias y retrasos?`)) applyReschedule(proj.id); }}
+                title="Ajustar fechas de las tareas afectadas por dependencias y retrasos"
+                style={{ height: 32, padding: '0 12px', border: 'none', borderRadius: 8, background: ACCENT, color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+                ↻ Reprogramar ({pendingReschedule})
+              </button>
+            )}
+            <button onClick={openAddPhase} style={{ height: 32, padding: '0 12px', border: '1px solid #E2E0DB', borderRadius: 8, background: '#fff', fontSize: 12, fontWeight: 600, color: '#6b6760', cursor: 'pointer' }}>+ Fase</button>
+          </div>
         </div>
         {proj.tree.length ? (
           proj.tree.map((n) => renderNode(n, 0))
@@ -283,6 +348,23 @@ export default function ProjectDetail() {
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#6b6760', cursor: 'pointer' }}>
                 <input type="checkbox" checked={editor.isMilestone} onChange={(e) => setEditor({ ...editor, isMilestone: e.target.checked })} /> Es un hito (fecha única)
               </label>
+              {editor.mode === 'edit' && (
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Predecesoras (deben terminar antes)</label>
+                  <div style={{ maxHeight: 140, overflow: 'auto', border: '1px solid #EDEBE6', borderRadius: 8, padding: 6 }}>
+                    {allLeaves.filter((t) => t.id !== editor.itemId).map((t) => {
+                      const on = editor.deps.includes(t.id);
+                      return (
+                        <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 4px', fontSize: 12, cursor: 'pointer' }}>
+                          <input type="checkbox" checked={on} onChange={(e) => setEditor({ ...editor, deps: e.target.checked ? [...editor.deps, t.id] : editor.deps.filter((x) => x !== t.id) })} />
+                          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.title}</span>
+                        </label>
+                      );
+                    })}
+                    {allLeaves.filter((t) => t.id !== editor.itemId).length === 0 && <div style={{ fontSize: 11.5, color: '#a39e97', padding: 4 }}>No hay otras tareas.</div>}
+                  </div>
+                </div>
+              )}
             </div>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 20 }}>
               <button onClick={() => setEditor(null)} style={{ height: 40, padding: '0 16px', border: '1px solid #E2E0DB', borderRadius: 9, background: '#fff', fontSize: 13, fontWeight: 600, color: '#6b6760', cursor: 'pointer' }}>Cancelar</button>

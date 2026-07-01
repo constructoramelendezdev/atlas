@@ -160,8 +160,8 @@ export default function ModalLayer() {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                 <div>
                   <label style={lbl}>Rol en el equipo</label>
-                  <select value={form.role || 'Diseñador'} onChange={(e) => setForm({ role: e.target.value })} style={inp}>
-                    {ROLE_OPTS.map((o) => (<option key={o} value={o}>{o}</option>))}
+                  <select value={form.role || store.roles[0]?.name || 'Diseñador'} onChange={(e) => setForm({ role: e.target.value })} style={inp}>
+                    {(store.roles.length ? store.roles.map((r) => r.name) : ROLE_OPTS).map((o) => (<option key={o} value={o}>{o}</option>))}
                   </select>
                 </div>
                 <div>
