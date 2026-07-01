@@ -68,12 +68,63 @@ function durOf(s: string): number | null {
   return m ? parseInt(m[1], 10) : null;
 }
 
+// Detect column x-boundaries from the header row ("Nombre de tarea", …) so the
+// parser adapts to different MS Project exports (extra ✓/ⓘ columns, separate
+// vs merged Duración/Comienzo columns, different page widths).
+interface Columns {
+  bounds: { field: 'id' | 'name' | 'dur' | 'com' | 'fin' | 'pred' | 'resp'; x: number }[];
+  timelineX: number;
+}
+const MONTH_RE = /^(20\d\d|tri|ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)\b/i;
+
+function detectColumns(pages: Frag[][]): Columns | null {
+  for (const frags of pages) {
+    const nameHdr = frags.find((f) => f.s.toLowerCase().includes('nombre de tarea'));
+    if (!nameHdr) continue;
+    const rowFrags = frags.filter((f) => Math.abs(f.y - nameHdr.y) <= 3);
+    const find = (pred: (s: string) => boolean) => {
+      const m = rowFrags.filter((f) => pred(f.s.toLowerCase())).sort((a, b) => a.x - b.x)[0];
+      return m ? m.x : undefined;
+    };
+    const nameX = nameHdr.x;
+    const durX = find((s) => s.includes('duraci'));
+    // "Comienzo" only counts as its own column when NOT merged into the Duración cell
+    const comX = find((s) => s.includes('comienzo') && !s.includes('duraci'));
+    const finX = rowFrags.filter((f) => /\bfin\b/i.test(f.s) && f.x > (durX ?? nameX)).sort((a, b) => a.x - b.x)[0]?.x;
+    const predX = find((s) => s.includes('predecesor'));
+    const respX = find((s) => s.includes('responsab'));
+    if (respX === undefined || (durX === undefined && comX === undefined)) return null;
+
+    const bounds: Columns['bounds'] = [{ field: 'id', x: 0 }, { field: 'name', x: nameX }];
+    if (durX !== undefined) bounds.push({ field: 'dur', x: durX });
+    if (comX !== undefined) bounds.push({ field: 'com', x: comX });
+    if (finX !== undefined) bounds.push({ field: 'fin', x: finX });
+    if (predX !== undefined) bounds.push({ field: 'pred', x: predX });
+    bounds.push({ field: 'resp', x: respX });
+    bounds.sort((a, b) => a.x - b.x);
+
+    // timeline starts at the first year/month header to the right of Responsables
+    const tl = frags.filter((f) => f.x > respX + 15 && MONTH_RE.test(f.s.trim())).sort((a, b) => a.x - b.x)[0];
+    const timelineX = tl ? tl.x - 4 : respX + 140;
+    return { bounds, timelineX };
+  }
+  return null;
+}
+
 export function scheduleFromPages(pages: Frag[][], responsibleCode = 'GDIS'): ParsedSchedule {
   const rows: Row[] = [];
   let projectName = 'Proyecto importado';
 
+  const cols = detectColumns(pages);
+  if (!cols) return { projectName, responsibleCode: responsibleCode.toUpperCase(), nodes: [], taskCount: 0 };
+  const fieldAt = (x: number) => {
+    let f = cols.bounds[0].field;
+    for (const b of cols.bounds) if (x >= b.x - 1) f = b.field;
+    return f;
+  };
+
   for (const frags of pages) {
-    const left = frags.filter((f) => f.x < 309); // drop the gantt-bar region
+    const left = frags.filter((f) => f.x < cols.timelineX); // drop the gantt-bar region
     left.sort((a, b) => (Math.abs(a.y - b.y) > 2.5 ? b.y - a.y : a.x - b.x));
 
     const clusters: { y: number; items: Frag[] }[] = [];
@@ -84,30 +135,33 @@ export function scheduleFromPages(pages: Frag[][], responsibleCode = 'GDIS'): Pa
     }
 
     for (const c of clusters) {
-      const cell = { id: '', name: '', nameX: null as number | null, durStart: '', fin: '', resp: '' };
+      const cell = { id: '', name: '', nameX: null as number | null, dur: '', com: '', fin: '', resp: '' };
       for (const f of c.items.sort((a, b) => a.x - b.x)) {
-        if (f.x < 48) cell.id += f.s;
-        else if (f.x < 145) {
+        const field = fieldAt(f.x);
+        if (field === 'name') {
           cell.name = (cell.name + ' ' + f.s).trim();
           if (cell.nameX === null) cell.nameX = f.x;
-        } else if (f.x < 186) cell.durStart += ' ' + f.s;
-        else if (f.x < 222) cell.fin += ' ' + f.s;
-        else if (f.x < 274) {
-          /* predecessors — ignored */
-        } else cell.resp += ' ' + f.s;
+        } else if (field === 'id') cell.id += f.s;
+        else if (field === 'dur') cell.dur += ' ' + f.s;
+        else if (field === 'com') cell.com += ' ' + f.s;
+        else if (field === 'fin') cell.fin += ' ' + f.s;
+        else if (field === 'resp') cell.resp += ' ' + f.s;
+        // 'pred' ignored
       }
-      if (!/^\d+$/.test(cell.id.trim())) continue;
+      const idDigits = (cell.id.match(/\d+/) || [])[0];
+      if (!idDigits || !cell.name.trim()) continue;
       if (rows.length === 0 && cell.name.toUpperCase().includes('PROYECTO')) projectName = cell.name;
+      const startCell = cell.com.trim() || cell.dur; // start date is in Comienzo, or merged into Duración
       rows.push({
-        name: cell.name,
+        name: cell.name.replace(/^[^\p{L}\d]+/u, '').trim(),
         nameX: cell.nameX,
-        durStart: cell.durStart,
+        durStart: cell.dur,
         fin: cell.fin,
         resp: cell.resp.trim(),
         level: 0,
-        start: lastDate(cell.durStart),
+        start: lastDate(startCell),
         end: lastDate(cell.fin),
-        dur: durOf(cell.durStart),
+        dur: durOf(cell.dur),
         path: [],
       });
     }
