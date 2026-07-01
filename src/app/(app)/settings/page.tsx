@@ -1,0 +1,155 @@
+'use client';
+
+import { useState } from 'react';
+import { useStore } from '@/state/store';
+import { ACCENT, ACCESS_ES, ACCESS_PILL, tripleForHex, type Access } from '@/lib/design/tokens';
+import { newActionBtn } from '@/components/ui';
+
+export default function Settings() {
+  const {
+    store,
+    role,
+    isAdmin,
+    openNewStaff,
+    openEditStaff,
+    renamePhase,
+    setPhaseWeight,
+    removePhase,
+    addPhase,
+    applyTemplate,
+    saveTemplate,
+  } = useStore();
+
+  const [npKey, setNpKey] = useState('');
+  const [npName, setNpName] = useState('');
+  const [tplName, setTplName] = useState('');
+
+  const locked = !isAdmin;
+  const badge: React.CSSProperties = { fontSize: 10, fontWeight: 800, color: '#fff', background: ACCENT, borderRadius: 6, padding: '4px 7px', flex: '0 0 auto', minWidth: 46, textAlign: 'center' };
+  const addBtn: React.CSSProperties = { height: 38, padding: '0 14px', border: 'none', borderRadius: 9, background: ACCENT, color: '#fff', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' };
+  const applyBtn: React.CSSProperties = { height: 32, padding: '0 13px', border: '1px solid #E2E0DB', borderRadius: 8, background: '#fff', fontSize: 12, fontWeight: 600, color: '#1A1A1A', cursor: 'pointer' };
+
+  return (
+    <div style={{ padding: '22px 24px 48px', maxWidth: 1100 }}>
+      {locked && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#FBEFD8', border: '1px solid #F1DDB0', borderRadius: 11, padding: '12px 15px', marginBottom: 18, fontSize: 12.5, color: '#9A5A00', fontWeight: 600 }}>
+          Solo el rol Admin puede modificar la configuración. Estás en modo {ACCESS_ES[role]}.
+        </div>
+      )}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18, marginBottom: 18, alignItems: 'start' }}>
+        {/* phases */}
+        <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: 20 }}>
+          <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 3 }}>Fases del flujo de diseño</div>
+          <div style={{ fontSize: 12, color: '#9a958e', marginBottom: 14 }}>Renombra, ajusta el peso o agrega fases. El peso define la proporción del cronograma.</div>
+          {store.phases.map((ph, idx) => (
+            <div key={ph.key + idx} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 0', borderBottom: '1px solid #F4F2ED' }}>
+              <span style={badge}>{ph.key}</span>
+              <input
+                value={ph.name}
+                onChange={(e) => renamePhase(idx, e.target.value)}
+                disabled={locked}
+                style={{ flex: 1, height: 36, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 11px', fontSize: 13, background: isAdmin ? '#fff' : '#F6F5F2', color: '#1A1A1A' }}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                <input
+                  value={Math.round(ph.w * 100)}
+                  onChange={(e) => setPhaseWeight(idx, e.target.value)}
+                  disabled={locked}
+                  className="mono"
+                  style={{ width: 52, height: 36, border: '1px solid #E2E0DB', borderRadius: 8, textAlign: 'center', fontSize: 12, background: isAdmin ? '#fff' : '#F6F5F2' }}
+                />
+                <span style={{ fontSize: 12, color: '#a39e97' }}>%</span>
+              </div>
+              <button
+                onClick={() => removePhase(idx)}
+                title="Eliminar fase"
+                style={{ width: 30, height: 30, border: '1px solid #EFE3E3', borderRadius: 8, background: '#fff', color: isAdmin ? '#C0392B' : '#d8cfcf', cursor: isAdmin ? 'pointer' : 'not-allowed', fontSize: 11, flex: '0 0 30px' }}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+          {isAdmin && (
+            <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+              <input value={npKey} onChange={(e) => setNpKey(e.target.value)} placeholder="Cód" style={{ width: 62, height: 38, border: '1px solid #E2E0DB', borderRadius: 8, textAlign: 'center', fontSize: 12, textTransform: 'uppercase' }} />
+              <input value={npName} onChange={(e) => setNpName(e.target.value)} placeholder="Nombre de la nueva fase" style={{ flex: 1, height: 38, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 11px', fontSize: 13 }} />
+              <button
+                onClick={() => {
+                  addPhase(npKey, npName);
+                  setNpKey('');
+                  setNpName('');
+                }}
+                style={addBtn}
+              >
+                + Agregar
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* templates */}
+        <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: 20 }}>
+          <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 3 }}>Plantillas de fases</div>
+          <div style={{ fontSize: 12, color: '#9a958e', marginBottom: 14 }}>Aplica un conjunto de fases predefinido o guarda el actual como plantilla.</div>
+          {store.templates.map((t) => (
+            <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 0', borderBottom: '1px solid #F4F2ED' }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{t.name}</div>
+                <div style={{ fontSize: 11, color: '#a39e97', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.phases.map((p) => p.name).join(' · ')}</div>
+              </div>
+              <button onClick={() => applyTemplate(t.id)} title="Aplicar estas fases" style={applyBtn}>
+                Aplicar
+              </button>
+            </div>
+          ))}
+          {isAdmin && (
+            <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+              <input value={tplName} onChange={(e) => setTplName(e.target.value)} placeholder="Nombre de la plantilla" style={{ flex: 1, height: 38, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 11px', fontSize: 13 }} />
+              <button
+                onClick={() => {
+                  saveTemplate(tplName);
+                  setTplName('');
+                }}
+                style={addBtn}
+              >
+                Guardar fases actuales
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* staff */}
+      <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: 20 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>Personal del equipo</div>
+            <div style={{ fontSize: 12, color: '#9a958e', marginTop: 2 }}>Crea usuarios de personal y edita su rol, capacidad y acceso.</div>
+          </div>
+          <button onClick={openNewStaff} title={isAdmin ? 'Crear un nuevo usuario de personal' : 'Solo Admin puede crear personal'} style={newActionBtn(isAdmin)}>
+            + Agregar personal
+          </button>
+        </div>
+        {store.staff.map((s) => {
+          const rc = tripleForHex(s.color);
+          const ap = ACCESS_PILL[s.access as Access];
+          return (
+            <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0', borderBottom: '1px solid #F4F2ED' }}>
+              <div style={{ width: 36, height: 36, borderRadius: '50%', background: s.color, color: '#fff', fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 36px' }}>{s.initials}</div>
+              <div style={{ flex: '0 0 220px', minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.name}</div>
+                <div style={{ fontSize: 11, color: '#a39e97' }}>{s.email}</div>
+              </div>
+              <span style={{ fontSize: 11, fontWeight: 600, color: rc.deep, background: rc.soft, borderRadius: 6, padding: '3px 9px', flex: '0 0 auto' }}>{s.role}</span>
+              <span style={{ fontSize: 11.5, color: '#8d8983' }} className="mono">{s.capacity}h/sem</span>
+              <span style={{ fontSize: 10.5, fontWeight: 700, color: ap[0], background: ap[1], borderRadius: 6, padding: '3px 8px', flex: '0 0 auto' }}>{ACCESS_ES[s.access as Access]}</span>
+              <button onClick={() => openEditStaff(s.id)} title="Editar información" style={{ ...applyBtn, marginLeft: 'auto' }}>
+                Editar
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
