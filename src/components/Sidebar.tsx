@@ -59,7 +59,7 @@ function icon(key: string, active: boolean) {
 export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { currentUser, source, openConnect } = useStore();
+  const { currentUser, source } = useStore();
 
   const activeKey =
     pathname === '/' || pathname.startsWith('/projects')
@@ -136,25 +136,13 @@ export default function Sidebar() {
       })}
 
       <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-        <button
-          onClick={openConnect}
-          title="Estado de la base de datos"
-          style={{
-            width: 46,
-            height: 46,
-            border: 'none',
-            background: 'transparent',
-            cursor: 'pointer',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: 3,
-            color: '#8a8580',
-          }}
+        <div
+          title={source === 'supabase' ? 'Base de datos conectada' : 'Datos locales'}
+          style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, color: '#8a8580' }}
         >
           <span style={{ width: 9, height: 9, borderRadius: '50%', background: connDot }} />
           <span style={{ fontSize: 8, fontWeight: 600 }}>DB</span>
-        </button>
+        </div>
         <div
           title={currentUser.name}
           style={{

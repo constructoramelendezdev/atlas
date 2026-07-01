@@ -2,11 +2,30 @@ import type { Access, Status } from '../design/tokens';
 
 export interface Phase {
   key: string;
+  name?: string;
   start: string;
   end: string;
   sAbs: number;
   eAbs: number;
   progress: number;
+}
+
+export type WorkLevel = 'phase' | 'subphase' | 'task' | 'subtask';
+
+export interface WorkItem {
+  id: string;
+  projectId: string;
+  parentId: string | null;
+  level: WorkLevel;
+  title: string;
+  start: string | null;
+  end: string | null;
+  progress: number;
+  isMilestone: boolean;
+  assignee: string | null;
+  responsible: string | null;
+  sort: number;
+  children: WorkItem[];
 }
 
 export interface Project {
@@ -24,6 +43,7 @@ export interface Project {
   phases: Phase[];
   overall: number;
   assigned: number;
+  tree: WorkItem[]; // imported schedule (phase→subphase→task); [] if none
 }
 
 export interface Assignment {
@@ -83,4 +103,5 @@ export interface Store {
   weekDates: string[]; // ISO of the 9 capacity weeks
   tlStart: number; // timeline start (abs month)
   tlEnd: number; // timeline end (abs month)
+  billableHoursPerWeek: number;
 }

@@ -11,22 +11,20 @@ import React, {
 } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getBrowserSupabase } from '@/lib/supabase/client';
-import { insertRow, loadStore, updateRow } from '@/lib/data/repository';
-import { buildSeedStore } from '@/lib/data/seed';
-import type { Deliverable, Milestone, Staff, Store } from '@/lib/data/types';
-import type { Access } from '@/lib/design/tokens';
-import { initials, isoFromAbs, mfloat } from '@/lib/data/dates';
 import {
-  layoutPhases,
-  nextCode,
-  phaseWeight,
-  recomputeProgress,
-  recomputeTimeline,
-} from '@/lib/data/storeOps';
-import { TODAY } from '@/lib/design/tokens';
+  deleteRow,
+  insertRow,
+  loadStore,
+  persistImportedProject,
+  updateRow,
+} from '@/lib/data/repository';
+import { buildSeedStore } from '@/lib/data/seed';
+import type { Staff, Store, WorkItem } from '@/lib/data/types';
+import { initials } from '@/lib/data/dates';
+import { ACCENT } from '@/lib/design/tokens';
+import type { ParsedSchedule } from '@/lib/import/parseSchedule';
 
-export type ModalKind = 'project' | 'staff' | 'newItem' | 'connect' | null;
-export type ItemKind = 'milestone' | 'deliverable';
+export type ModalKind = 'project' | 'staff' | null;
 
 export interface FormState {
   id?: string;
@@ -43,26 +41,35 @@ export interface FormState {
   capacity?: number | string;
   access?: string;
   scolor?: string;
-  phase?: string;
-  assignee?: string;
 }
+
+// Fixed identity for the no-auth demo. Everyone acts as this admin.
+const DEMO_USER: Staff = {
+  id: 'demo-admin',
+  name: 'Administrador',
+  role: 'Principal',
+  access: 'admin',
+  color: ACCENT,
+  capacity: 42,
+  initials: 'AD',
+  email: '',
+  assign: [],
+  pct: [],
+};
 
 interface StoreContextValue {
   store: Store;
   loading: boolean;
   source: 'supabase' | 'local';
   currentUser: Staff;
-  role: Access;
   isAdmin: boolean;
-  isViewer: boolean;
-  canEdit: boolean;
 
-  // modal + form
   modal: ModalKind;
   form: FormState;
-  itemKind: ItemKind;
-  selectedProjectId: string | null;
-  setSelectedProjectId: (id: string | null) => void;
+  importPreview: ParsedSchedule | null;
+  importing: boolean;
+  importError: string | null;
+
   setForm: (patch: Partial<FormState>) => void;
   openModal: (kind: ModalKind, form?: FormState) => void;
   closeModal: () => void;
@@ -70,20 +77,23 @@ interface StoreContextValue {
   openEditProject: (id: string) => void;
   openNewStaff: () => void;
   openEditStaff: (id: string) => void;
-  openNewItem: (kind: ItemKind, phaseKey?: string) => void;
-  openConnect: () => void;
 
-  // mutations
-  toggleDeliverable: (id: string) => void;
-  submitProject: () => string | null;
+  importSchedule: (file: File, code?: string) => Promise<void>;
+  clearImport: () => void;
+  submitProject: () => Promise<string | null>;
   submitStaff: () => void;
-  submitItem: () => void;
+  deleteStaff: (id: string) => void;
+
+  toggleWorkItem: (projectId: string, itemId: string) => void;
+  deleteWorkItem: (projectId: string, itemId: string) => void;
+
   renamePhase: (idx: number, v: string) => void;
   setPhaseWeight: (idx: number, v: string) => void;
   removePhase: (idx: number) => void;
   addPhase: (key: string, name: string) => void;
   applyTemplate: (id: string) => void;
   saveTemplate: (name: string) => void;
+  setBillableHours: (n: number) => void;
 
   nextCode: () => string;
   reload: () => void;
@@ -97,6 +107,48 @@ export function useStore(): StoreContextValue {
   return ctx;
 }
 
+// tree helpers ---------------------------------------------------------------
+function findNode(nodes: WorkItem[], id: string): WorkItem | null {
+  for (const n of nodes) {
+    if (n.id === id) return n;
+    const f = findNode(n.children, id);
+    if (f) return f;
+  }
+  return null;
+}
+function removeNode(nodes: WorkItem[], id: string): boolean {
+  const i = nodes.findIndex((n) => n.id === id);
+  if (i >= 0) {
+    nodes.splice(i, 1);
+    return true;
+  }
+  return nodes.some((n) => removeNode(n.children, id));
+}
+function rollup(n: WorkItem): number {
+  if (!n.children.length) return n.progress;
+  let s = 0;
+  n.children.forEach((c) => (s += rollup(c)));
+  n.progress = Math.round(s / n.children.length);
+  return n.progress;
+}
+function recomputeProject(store: Store, projectId: string) {
+  const p = store.projects.find((x) => x.id === projectId);
+  if (!p) return;
+  p.tree.forEach(rollup);
+  p.phases.forEach((ph) => {
+    const node = p.tree.find((n) => n.title === ph.name);
+    if (node) ph.progress = node.progress;
+  });
+  p.overall = p.phases.length
+    ? Math.round(p.phases.reduce((a, x) => a + x.progress, 0) / p.phases.length)
+    : 0;
+}
+
+function nextCodeFrom(store: Store): string {
+  const codes = store.projects.map((p) => parseInt(p.code)).filter((n) => !isNaN(n));
+  return String(Math.max(25000, ...(codes.length ? codes : [25000])) + 1);
+}
+
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const sbRef = useRef<SupabaseClient | null>(null);
   if (sbRef.current === null) sbRef.current = getBrowserSupabase();
@@ -105,14 +157,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [store, setStore] = useState<Store>(() => buildSeedStore());
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState<'supabase' | 'local'>('local');
-  const [currentUser, setCurrentUser] = useState<Staff | null>(null);
 
   const [modal, setModal] = useState<ModalKind>(null);
   const [form, setFormState] = useState<FormState>({});
-  const [itemKind, setItemKind] = useState<ItemKind>('milestone');
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<ParsedSchedule | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
 
-  // bump to force recompute-driven re-render after in-place store mutation
   const [, setTick] = useState(0);
   const bump = useCallback(() => setTick((t) => t + 1), []);
 
@@ -121,36 +172,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const { store: loaded, source: src } = await loadStore(sb);
     setStore(loaded);
     setSource(src);
-
-    // resolve the authenticated user's staff row -> real role
-    if (sb) {
-      const {
-        data: { user },
-      } = await sb.auth.getUser();
-      if (user) {
-        const match =
-          loaded.staff.find((s) => s.email === user.email) || loaded.staff[0] || null;
-        if (match) setCurrentUser(match);
-        else
-          setCurrentUser({
-            id: 'me',
-            name: user.email?.split('@')[0] || 'Usuario',
-            role: 'Invitado',
-            access: 'viewer',
-            color: '#52617A',
-            capacity: 40,
-            initials: initials(user.email || 'U'),
-            email: user.email || '',
-            assign: [],
-            pct: [],
-          });
-      } else {
-        setCurrentUser(loaded.staff[0] || null);
-      }
-    } else {
-      // local mode: act as the principal (admin) so the app is fully usable
-      setCurrentUser(loaded.staff[0] || null);
-    }
     setLoading(false);
   }, [sb]);
 
@@ -158,112 +179,82 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     void load();
   }, [load]);
 
-  const role: Access = sb ? currentUser?.access || 'viewer' : 'admin';
-  const isAdmin = role === 'admin';
-  const isViewer = role === 'viewer';
-  const canEdit = !isViewer;
+  const isAdmin = true; // no-auth demo
 
-  const cu = currentUser || store.staff[0];
-
-  // ---- form / modal ----
-  const setForm = useCallback((patch: Partial<FormState>) => {
-    setFormState((f) => ({ ...f, ...patch }));
-  }, []);
+  const setForm = useCallback((patch: Partial<FormState>) => setFormState((f) => ({ ...f, ...patch })), []);
   const openModal = useCallback((kind: ModalKind, f?: FormState) => {
     setFormState(f || {});
+    setImportPreview(null);
+    setImportError(null);
     setModal(kind);
   }, []);
-  const closeModal = useCallback(() => setModal(null), []);
+  const closeModal = useCallback(() => {
+    setModal(null);
+    setImportPreview(null);
+    setImportError(null);
+  }, []);
 
   const openNewProject = useCallback(() => {
-    if (!isAdmin) return;
-    openModal('project', {
-      color: 'red',
-      category: 'Residencial',
-      start: '2026-07-01',
-      end: '2027-09-30',
-      code: nextCode(store),
-    });
-  }, [isAdmin, openModal, store]);
+    openModal('project', { color: 'red', category: 'Residencial', code: nextCodeFrom(store) });
+  }, [openModal, store]);
 
   const openEditProject = useCallback(
     (id: string) => {
-      if (!isAdmin) return;
       const p = store.projects.find((x) => x.id === id);
       if (!p) return;
       openModal('project', {
-        id: p.id,
-        code: p.code,
-        name: p.name,
-        client: p.client,
-        category: p.cat,
-        color: p.color,
-        status: p.status,
-        start: p.start,
-        end: p.end,
+        id: p.id, code: p.code, name: p.name, client: p.client,
+        category: p.cat, color: p.color, status: p.status, start: p.start, end: p.end,
       });
     },
-    [isAdmin, openModal, store],
+    [openModal, store],
   );
 
   const openNewStaff = useCallback(() => {
-    if (!isAdmin) return;
-    openModal('staff', { role: 'Diseñador', capacity: 40, access: 'staff', scolor: '#2563C9' });
-  }, [isAdmin, openModal]);
+    openModal('staff', { role: 'Diseñador', capacity: store.billableHoursPerWeek, access: 'staff', scolor: '#2563C9' });
+  }, [openModal, store.billableHoursPerWeek]);
 
   const openEditStaff = useCallback(
     (id: string) => {
-      if (!isAdmin) return;
       const s = store.staff.find((x) => x.id === id);
       if (!s) return;
       openModal('staff', {
-        id: s.id,
-        name: s.name,
-        email: s.email,
-        role: s.role,
-        capacity: s.capacity,
-        access: s.access,
-        scolor: s.color,
+        id: s.id, name: s.name, email: s.email, role: s.role,
+        capacity: s.capacity, access: s.access, scolor: s.color,
       });
     },
-    [isAdmin, openModal, store],
+    [openModal, store],
   );
 
-  const openNewItem = useCallback(
-    (kind: ItemKind, phaseKey?: string) => {
-      if (!canEdit) return;
-      setItemKind(kind);
-      const ph = phaseKey || store.phases[Math.min(1, store.phases.length - 1)]?.key || '';
-      setFormState(
-        kind === 'deliverable'
-          ? { phase: ph, start: TODAY, assignee: store.staff[0]?.id }
-          : { phase: ph, start: TODAY },
-      );
-      setModal('newItem');
-    },
-    [canEdit, store],
-  );
+  // ---- PDF import ----
+  const importSchedule = useCallback(async (file: File, code = 'GDIS') => {
+    setImporting(true);
+    setImportError(null);
+    setImportPreview(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('code', code);
+      const res = await fetch('/api/import-schedule', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo importar el PDF.');
+      setImportPreview(data as ParsedSchedule);
+      setFormState((f) => ({ ...f, name: f.name || (data as ParsedSchedule).projectName }));
+    } catch (e) {
+      setImportError((e as Error).message);
+    } finally {
+      setImporting(false);
+    }
+  }, []);
+  const clearImport = useCallback(() => {
+    setImportPreview(null);
+    setImportError(null);
+  }, []);
 
-  const openConnect = useCallback(() => {
-    openModal('connect', {});
-  }, [openModal]);
-
-  // ---- mutations ----
-  const toggleDeliverable = useCallback(
-    (id: string) => {
-      if (isViewer) return;
-      const d = store.deliverables.find((x) => x.id === id);
-      if (!d) return;
-      d.done = !d.done;
-      recomputeProgress(store);
-      updateRow(sb, 'deliverables', { id: d.id }, { done: d.done });
-      bump();
-    },
-    [isViewer, sb, store, bump],
-  );
-
-  const submitProject = useCallback((): string | null => {
+  // ---- create / edit project ----
+  const submitProject = useCallback(async (): Promise<string | null> => {
     const f = form;
+    // Edit
     if (f.id) {
       const pr = store.projects.find((x) => x.id === f.id);
       if (!pr) return null;
@@ -273,339 +264,195 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       pr.cat = f.category || pr.cat;
       pr.color = f.color || pr.color;
       pr.status = (f.status as typeof pr.status) || pr.status;
-      if (f.start && f.end) {
-        const sAbs = mfloat(f.start);
-        const eAbs = mfloat(f.end);
-        pr.start = f.start;
-        pr.end = f.end;
-        pr.sAbs = sAbs;
-        pr.eAbs = eAbs;
-        layoutPhases(store, pr, sAbs, eAbs);
-      }
-      recomputeTimeline(store);
-      updateRow(
-        sb,
-        'projects',
-        { id: pr.id },
-        {
-          code: pr.code,
-          name: pr.name,
-          client: pr.client,
-          category: pr.cat,
-          status: pr.status,
-          color: pr.color,
-          start_date: pr.start,
-          end_date: pr.end,
-        },
-      );
+      updateRow(sb, 'projects', { id: pr.id }, {
+        code: pr.code, name: pr.name, client: pr.client, category: pr.cat,
+        status: pr.status, color: pr.color,
+      });
       setModal(null);
       bump();
       return pr.id;
     }
     if (!f.name) return null;
-    const sAbs = mfloat(f.start || '2026-01-01');
-    const eAbs = mfloat(f.end || '2026-12-31');
-    const span = Math.max(0.5, eAbs - sAbs);
-    let cur = sAbs;
-    const phases = store.phases.map((ph) => {
-      const ps = cur;
-      const pe = cur + span * ph.w;
-      cur = pe;
-      return {
-        key: ph.key,
-        start: isoFromAbs(ps),
-        end: isoFromAbs(pe),
-        sAbs: ps,
-        eAbs: pe,
-        progress: 0,
-      };
-    });
-    const id = 'p' + Date.now();
-    const pr = {
-      id,
-      code: f.code || nextCode(store),
-      name: f.name,
-      client: f.client || '—',
-      cat: f.category || 'Residencial',
-      color: f.color || 'red',
-      status: 'Active' as const,
-      start: f.start || isoFromAbs(sAbs),
-      end: f.end || isoFromAbs(eAbs),
-      sAbs,
-      eAbs,
-      phases,
-      overall: 0,
-      assigned: 0,
-    };
-    store.projects.unshift(pr);
-    recomputeTimeline(store);
-    insertRow(sb, 'projects', {
-      code: pr.code,
-      name: pr.name,
-      client: pr.client,
-      category: pr.cat,
-      status: pr.status,
-      color: pr.color,
-      start_date: pr.start,
-      end_date: pr.end,
-    });
+    // Import-based create
+    if (importPreview && sb) {
+      const flat: string[] = [];
+      const collect = (arr: ParsedSchedule['nodes']) =>
+        arr.forEach((n) => {
+          if (n.start) flat.push(n.start);
+          if (n.end) flat.push(n.end);
+          collect(n.children);
+        });
+      collect(importPreview.nodes);
+      flat.sort();
+      const id = await persistImportedProject(
+        sb,
+        {
+          code: f.code || nextCodeFrom(store),
+          name: f.name,
+          client: f.client || '—',
+          category: f.category || 'Residencial',
+          color: f.color || 'red',
+          start: flat[0] || '2025-01-01',
+          end: flat[flat.length - 1] || '2025-12-31',
+        },
+        importPreview.nodes,
+      );
+      setModal(null);
+      setImportPreview(null);
+      await load();
+      return id;
+    }
+    // Manual create (no schedule yet)
+    const id = crypto.randomUUID();
+    const { data } = sb
+      ? await sb.from('projects').insert({
+          code: f.code || nextCodeFrom(store), name: f.name, client: f.client || '—',
+          category: f.category || 'Residencial', color: f.color || 'red', status: 'Active',
+        }).select('id').single()
+      : { data: { id } };
     setModal(null);
-    bump();
-    return id;
-  }, [form, sb, store, bump]);
+    await load();
+    return (data?.id as string) || id;
+  }, [form, importPreview, sb, store, bump, load]);
 
+  // ---- staff ----
   const submitStaff = useCallback(() => {
     const f = form;
     if (!f.name) return;
     if (f.id) {
       const s = store.staff.find((x) => x.id === f.id);
       if (s) {
-        s.name = f.name;
-        s.email = f.email || s.email;
-        s.role = f.role || s.role;
-        s.capacity = Number(f.capacity) || s.capacity;
-        s.access = (f.access as Access) || s.access;
-        s.color = f.scolor || s.color;
-        s.initials = initials(f.name);
-        updateRow(
-          sb,
-          'staff',
-          { id: s.id },
-          {
-            role: s.role,
-            email: s.email,
-            capacity: s.capacity,
-            access: s.access,
-            color: s.color,
-            name: s.name,
-          },
-        );
+        s.name = f.name; s.email = f.email || s.email; s.role = f.role || s.role;
+        s.capacity = Number(f.capacity) || s.capacity; s.access = (f.access as Staff['access']) || s.access;
+        s.color = f.scolor || s.color; s.initials = initials(f.name);
+        updateRow(sb, 'staff', { id: s.id }, {
+          name: s.name, role: s.role, email: s.email, capacity: s.capacity, access: s.access, color: s.color,
+        });
       }
       setModal(null);
       bump();
       return;
     }
     const st: Staff = {
-      id: 's' + Date.now(),
-      name: f.name,
-      role: f.role || 'Diseñador',
-      access: (f.access as Access) || 'staff',
-      color: f.scolor || '#2563C9',
-      capacity: Number(f.capacity) || 40,
-      initials: initials(f.name),
-      email: f.email || '',
-      assign: [],
-      pct: store.weekDates.map(() => 0),
+      id: crypto.randomUUID(), name: f.name, role: f.role || 'Diseñador',
+      access: (f.access as Staff['access']) || 'staff', color: f.scolor || '#2563C9',
+      capacity: Number(f.capacity) || store.billableHoursPerWeek, initials: initials(f.name),
+      email: f.email || '', assign: [], pct: store.weekDates.map(() => 0),
     };
     store.staff.push(st);
-    insertRow(sb, 'staff', {
-      name: st.name,
-      role: st.role,
-      email: st.email,
-      access: st.access,
-      capacity: st.capacity,
-      color: st.color,
-    });
+    if (sb)
+      sb.from('staff').insert({
+        name: st.name, role: st.role, email: st.email, access: st.access,
+        capacity: st.capacity, color: st.color,
+      }).then(() => load(), () => {});
     setModal(null);
     bump();
-  }, [form, sb, store, bump]);
+  }, [form, sb, store, bump, load]);
 
-  const submitItem = useCallback(() => {
-    const f = form;
-    const pid = selectedProjectId;
-    if (!f.name || !pid) return;
-    const ph = f.phase || store.phases[0].key;
-    if (itemKind === 'milestone') {
-      const m: Milestone = {
-        id: 'm' + Date.now(),
-        pid,
-        phase: ph,
-        title: f.name,
-        due: f.start || TODAY,
-        done: false,
-      };
-      store.milestones.push(m);
-      insertRow(sb, 'milestones', {
-        project_id: pid,
-        phase_key: m.phase,
-        title: m.title,
-        due_date: m.due,
-        done: false,
-      });
-    } else {
-      const d: Deliverable = {
-        id: 'd' + Date.now(),
-        pid,
-        phase: ph,
-        title: f.name,
-        due: f.start || TODAY,
-        done: false,
-        assignee: f.assignee || store.staff[0]?.id || '',
-      };
-      store.deliverables.push(d);
-      recomputeProgress(store);
-      insertRow(sb, 'deliverables', {
-        project_id: pid,
-        phase_key: d.phase,
-        title: d.title,
-        due_date: d.due,
-        done: false,
-        assignee: d.assignee || null,
-      });
-    }
-    setModal(null);
-    bump();
-  }, [form, itemKind, selectedProjectId, sb, store, bump]);
-
-  const renamePhase = useCallback(
-    (idx: number, v: string) => {
-      if (!isAdmin) return;
-      store.phases[idx].name = v;
-      updateRow(sb, 'workflow_phases', { key: store.phases[idx].key }, { name: v });
-      bump();
-    },
-    [isAdmin, sb, store, bump],
-  );
-
-  const setPhaseWeightFn = useCallback(
-    (idx: number, v: string) => {
-      if (!isAdmin) return;
-      const n = Number(v);
-      if (!isNaN(n) && n > 0) {
-        store.phases[idx].w = n / 100;
-        updateRow(sb, 'workflow_phases', { key: store.phases[idx].key }, { weight: n / 100 });
-      }
-      bump();
-    },
-    [isAdmin, sb, store, bump],
-  );
-
-  const removePhase = useCallback(
-    (idx: number) => {
-      if (!isAdmin || store.phases.length <= 1) return;
-      const removed = store.phases.splice(idx, 1)[0];
-      if (sb) sb.from('workflow_phases').delete().match({ key: removed.key }).then(() => {}, () => {});
-      bump();
-    },
-    [isAdmin, sb, store, bump],
-  );
-
-  const addPhase = useCallback(
-    (key: string, name: string) => {
-      if (!isAdmin || !name) return;
-      const k = (key || name.slice(0, 3)).toUpperCase().replace(/\s/g, '');
-      store.phases.push({ key: k, name, w: 0.15 });
-      insertRow(sb, 'workflow_phases', { key: k, name, weight: 0.15, sort: store.phases.length });
-      bump();
-    },
-    [isAdmin, sb, store, bump],
-  );
-
-  const applyTemplate = useCallback(
+  const deleteStaff = useCallback(
     (id: string) => {
-      if (!isAdmin) return;
-      const t = store.templates.find((x) => x.id === id);
-      if (!t) return;
+      store.staff = store.staff.filter((s) => s.id !== id);
+      deleteRow(sb, 'staff', { id });
+      bump();
+    },
+    [sb, store, bump],
+  );
+
+  // ---- work items ----
+  const toggleWorkItem = useCallback(
+    (projectId: string, itemId: string) => {
+      const p = store.projects.find((x) => x.id === projectId);
+      if (!p) return;
+      const n = findNode(p.tree, itemId);
+      if (!n || n.children.length) return; // only leaves toggle
+      n.progress = n.progress >= 100 ? 0 : 100;
+      updateRow(sb, 'work_items', { id: n.id }, { progress: n.progress });
+      recomputeProject(store, projectId);
+      bump();
+    },
+    [sb, store, bump],
+  );
+
+  const deleteWorkItem = useCallback(
+    (projectId: string, itemId: string) => {
+      const p = store.projects.find((x) => x.id === projectId);
+      if (!p) return;
+      removeNode(p.tree, itemId);
+      p.phases = p.phases.filter((ph) => p.tree.some((n) => n.title === ph.name));
+      deleteRow(sb, 'work_items', { id: itemId }); // children cascade in DB
+      recomputeProject(store, projectId);
+      bump();
+    },
+    [sb, store, bump],
+  );
+
+  // ---- phase config (workflow_phases) ----
+  const renamePhase = useCallback((idx: number, v: string) => {
+    store.phases[idx].name = v;
+    updateRow(sb, 'workflow_phases', { key: store.phases[idx].key }, { name: v });
+    bump();
+  }, [sb, store, bump]);
+  const setPhaseWeight = useCallback((idx: number, v: string) => {
+    const n = Number(v);
+    if (!isNaN(n) && n > 0) {
+      store.phases[idx].w = n / 100;
+      updateRow(sb, 'workflow_phases', { key: store.phases[idx].key }, { weight: n / 100 });
+    }
+    bump();
+  }, [sb, store, bump]);
+  const removePhase = useCallback((idx: number) => {
+    if (store.phases.length <= 1) return;
+    const removed = store.phases.splice(idx, 1)[0];
+    deleteRow(sb, 'workflow_phases', { key: removed.key });
+    bump();
+  }, [sb, store, bump]);
+  const addPhase = useCallback((key: string, name: string) => {
+    if (!name) return;
+    const k = (key || name.slice(0, 3)).toUpperCase().replace(/\s/g, '');
+    store.phases.push({ key: k, name, w: 0.15 });
+    insertRow(sb, 'workflow_phases', { key: k, name, weight: 0.15, sort: store.phases.length });
+    bump();
+  }, [sb, store, bump]);
+  const applyTemplate = useCallback((id: string) => {
+    const t = store.templates.find((x) => x.id === id);
+    if (t) {
       store.phases = t.phases.map((p) => ({ ...p }));
       bump();
-    },
-    [isAdmin, store, bump],
-  );
+    }
+  }, [store, bump]);
+  const saveTemplate = useCallback((name: string) => {
+    if (!name) return;
+    const tpl = { id: crypto.randomUUID(), name, phases: store.phases.map((p) => ({ ...p })) };
+    store.templates.push(tpl);
+    insertRow(sb, 'phase_templates', { name: tpl.name, phases: tpl.phases });
+    bump();
+  }, [sb, store, bump]);
 
-  const saveTemplate = useCallback(
-    (name: string) => {
-      if (!isAdmin || !name) return;
-      const tpl = {
-        id: 't' + Date.now(),
-        name,
-        phases: store.phases.map((p) => ({ ...p })),
-      };
-      store.templates.push(tpl);
-      insertRow(sb, 'phase_templates', { name: tpl.name, phases: tpl.phases });
-      bump();
-    },
-    [isAdmin, sb, store, bump],
-  );
+  const setBillableHours = useCallback((n: number) => {
+    if (!n || n <= 0) return;
+    store.billableHoursPerWeek = n;
+    if (sb) sb.from('settings').upsert({ key: 'billable_hours_per_week', value: n }).then(() => {}, () => {});
+    bump();
+  }, [sb, store, bump]);
 
   const value: StoreContextValue = useMemo(
     () => ({
-      store,
-      loading,
-      source,
-      currentUser: cu,
-      role,
-      isAdmin,
-      isViewer,
-      canEdit,
-      modal,
-      form,
-      itemKind,
-      selectedProjectId,
-      setSelectedProjectId,
-      setForm,
-      openModal,
-      closeModal,
-      openNewProject,
-      openEditProject,
-      openNewStaff,
-      openEditStaff,
-      openNewItem,
-      openConnect,
-      toggleDeliverable,
-      submitProject,
-      submitStaff,
-      submitItem,
-      renamePhase,
-      setPhaseWeight: setPhaseWeightFn,
-      removePhase,
-      addPhase,
-      applyTemplate,
-      saveTemplate,
-      nextCode: () => nextCode(store),
+      store, loading, source, currentUser: DEMO_USER, isAdmin,
+      modal, form, importPreview, importing, importError,
+      setForm, openModal, closeModal, openNewProject, openEditProject, openNewStaff, openEditStaff,
+      importSchedule, clearImport, submitProject, submitStaff, deleteStaff,
+      toggleWorkItem, deleteWorkItem,
+      renamePhase, setPhaseWeight, removePhase, addPhase, applyTemplate, saveTemplate, setBillableHours,
+      nextCode: () => nextCodeFrom(store),
       reload: () => void load(),
     }),
     [
-      store,
-      loading,
-      source,
-      cu,
-      role,
-      isAdmin,
-      isViewer,
-      canEdit,
-      modal,
-      form,
-      itemKind,
-      selectedProjectId,
-      setForm,
-      openModal,
-      closeModal,
-      openNewProject,
-      openEditProject,
-      openNewStaff,
-      openEditStaff,
-      openNewItem,
-      openConnect,
-      toggleDeliverable,
-      submitProject,
-      submitStaff,
-      submitItem,
-      renamePhase,
-      setPhaseWeightFn,
-      removePhase,
-      addPhase,
-      applyTemplate,
-      saveTemplate,
-      load,
+      store, loading, source, isAdmin, modal, form, importPreview, importing, importError,
+      setForm, openModal, closeModal, openNewProject, openEditProject, openNewStaff, openEditStaff,
+      importSchedule, clearImport, submitProject, submitStaff, deleteStaff, toggleWorkItem, deleteWorkItem,
+      renamePhase, setPhaseWeight, removePhase, addPhase, applyTemplate, saveTemplate, setBillableHours, load,
     ],
   );
 
-  if (!cu) {
-    return null;
-  }
-
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }
-
-// re-export helpers used by views
-export { phaseWeight };

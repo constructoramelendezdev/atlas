@@ -2,18 +2,12 @@
 
 import { usePathname, useRouter } from 'next/navigation';
 import { useStore } from '@/state/store';
-import { ACCESS_ES, STATUS_ES, colf, type Access } from '@/lib/design/tokens';
-
-const ROLE_TIPS: Record<Access, string> = {
-  admin: 'Acceso total: crear y editar todo',
-  staff: 'Editor: marca entregables y gestiona sus horas',
-  viewer: 'Lector: solo lectura',
-};
+import { STATUS_ES, colf } from '@/lib/design/tokens';
 
 export default function Topbar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { store, currentUser, role, source, openConnect } = useStore();
+  const { store, currentUser } = useStore();
 
   const isProjectDetail = pathname.startsWith('/projects/');
   const projectId = isProjectDetail ? pathname.split('/')[2] : null;
@@ -21,7 +15,7 @@ export default function Topbar() {
 
   let title = 'Proyectos';
   let subtitle = '';
-  const counts = { all: store.projects.length, active: store.projects.filter((p) => p.status === 'Active').length };
+  const activeCount = store.projects.filter((p) => p.status === 'Active').length;
 
   if (isProjectDetail && project) {
     title = project.name;
@@ -37,19 +31,10 @@ export default function Topbar() {
     subtitle = 'Fases, plantillas y personal';
   } else {
     title = 'Proyectos';
-    subtitle = `${counts.all} proyectos · ${counts.active} activos`;
+    subtitle = `${store.projects.length} proyectos · ${activeCount} activos`;
   }
 
-  const connected = source === 'supabase';
-  const connDot = connected ? '#1E9E6A' : '#b3aea7';
-  const connLabel = connected ? 'Supabase activo' : 'Datos locales';
   const cc = project ? colf(project.color) : null;
-
-  async function signOut() {
-    await fetch('/auth/signout', { method: 'POST' });
-    router.replace('/login');
-    router.refresh();
-  }
 
   return (
     <header
@@ -81,27 +66,15 @@ export default function Topbar() {
             onClick={() => router.push('/')}
             title="Volver a proyectos"
             style={{
-              border: '1px solid #E2E0DB',
-              background: '#fff',
-              borderRadius: 8,
-              width: 32,
-              height: 32,
-              cursor: 'pointer',
-              fontSize: 16,
-              color: '#666',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
+              border: '1px solid #E2E0DB', background: '#fff', borderRadius: 8, width: 32, height: 32,
+              cursor: 'pointer', fontSize: 16, color: '#666', display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}
           >
             ‹
           </button>
         )}
         {project && cc && (
-          <span
-            className="mono"
-            style={{ fontSize: 11, fontWeight: 700, color: cc.deep, background: cc.soft, borderRadius: 6, padding: '3px 8px' }}
-          >
+          <span className="mono" style={{ fontSize: 11, fontWeight: 700, color: cc.deep, background: cc.soft, borderRadius: 6, padding: '3px 8px' }}>
             {project.code}
           </span>
         )}
@@ -113,97 +86,18 @@ export default function Topbar() {
         </div>
       </div>
 
-      <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 14 }}>
-        <button
-          onClick={openConnect}
-          title="Estado de la base de datos"
+      <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 9 }}>
+        <div
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 7,
-            border: `1px solid ${connected ? '#BCE3D2' : '#E7E5E0'}`,
-            background: connected ? '#E8F5EF' : '#fff',
-            color: connected ? '#0A6553' : '#8d8983',
-            borderRadius: 9,
-            padding: '7px 12px',
-            fontSize: 11.5,
-            fontWeight: 600,
-            cursor: 'pointer',
+            width: 34, height: 34, borderRadius: '50%', background: currentUser.color,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700, fontSize: 12,
           }}
         >
-          <span style={{ width: 7, height: 7, borderRadius: '50%', background: connDot }} />
-          {connLabel}
-        </button>
-
-        <div
-          title="Tu nivel de acceso lo define el administrador"
-          style={{ display: 'flex', background: '#F1F0EC', borderRadius: 9, padding: 3 }}
-        >
-          {(['admin', 'staff', 'viewer'] as Access[]).map((r) => {
-            const on = role === r;
-            return (
-              <div
-                key={r}
-                title={ROLE_TIPS[r]}
-                style={{
-                  background: on ? '#fff' : 'transparent',
-                  color: on ? '#1A1A1A' : '#c3bfb8',
-                  boxShadow: on ? '0 1px 3px rgba(0,0,0,.08)' : 'none',
-                  borderRadius: 7,
-                  padding: '6px 12px',
-                  fontSize: 12,
-                  fontWeight: 600,
-                }}
-              >
-                {ACCESS_ES[r]}
-              </div>
-            );
-          })}
+          {currentUser.initials}
         </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-          <div
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: '50%',
-              background: currentUser.color,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#fff',
-              fontWeight: 700,
-              fontSize: 12,
-            }}
-          >
-            {currentUser.initials}
-          </div>
-          <div style={{ lineHeight: 1.2, whiteSpace: 'nowrap' }}>
-            <div style={{ fontSize: 12.5, fontWeight: 600 }}>{currentUser.name}</div>
-            <div style={{ fontSize: 10.5, color: '#9a958e' }}>{currentUser.role}</div>
-          </div>
-          <button
-            onClick={signOut}
-            title="Cerrar sesión"
-            style={{
-              width: 32,
-              height: 32,
-              border: '1px solid #E2E0DB',
-              background: '#fff',
-              borderRadius: 8,
-              cursor: 'pointer',
-              color: '#9a958e',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-              <polyline points="16 17 21 12 16 7" />
-              <line x1="21" y1="12" x2="9" y2="12" />
-            </svg>
-          </button>
+        <div style={{ lineHeight: 1.2, whiteSpace: 'nowrap' }}>
+          <div style={{ fontSize: 12.5, fontWeight: 600 }}>{currentUser.name}</div>
+          <div style={{ fontSize: 10.5, color: '#9a958e' }}>{currentUser.role}</div>
         </div>
       </div>
     </header>

@@ -20,7 +20,7 @@ type Filter = 'all' | 'active' | 'paused' | 'completed';
 
 export default function ProjectsOverview() {
   const router = useRouter();
-  const { store, isAdmin, openNewProject, setSelectedProjectId } = useStore();
+  const { store, isAdmin, openNewProject } = useStore();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<Filter>('all');
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -87,7 +87,6 @@ export default function ProjectsOverview() {
   ];
 
   const open = (id: string) => {
-    setSelectedProjectId(id);
     router.push(`/projects/${id}`);
   };
 
@@ -265,7 +264,7 @@ export default function ProjectsOverview() {
                         </span>
                         {b.showLabel && (
                           <span style={{ fontSize: 10.5, fontWeight: 600, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {store.phases.find((x) => x.key === b.ph.key)?.name || b.ph.key}
+                            {b.ph.name || store.phases.find((x) => x.key === b.ph.key)?.name || b.ph.key}
                           </span>
                         )}
                         <span style={{ position: 'absolute', left: 0, bottom: 0, height: 3, width: `${b.ph.progress}%`, background: cc.deep, borderRadius: '0 3px 3px 0' }} />

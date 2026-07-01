@@ -1,59 +1,157 @@
 'use client';
 
-// Loads the Store from Supabase (projects, staff, workflow phases, templates)
-// and derives the timeline / capacity data via buildStore. Falls back to local
-// sample data when Supabase isn't configured or the load fails. Also exposes
-// fire-and-forget write-through helpers used by the mutation layer.
+// Loads the Store straight from Supabase (no fabrication): projects + their
+// work_items tree, staff, workflow phases, templates, settings. Falls back to
+// local sample data only when Supabase isn't configured.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { buildSeedStore, buildStore, type ProjectInput, type StaffInput } from './seed';
-import type { PhaseDef } from '../design/tokens';
-import type { PhaseTemplate, Store } from './types';
+import { buildSeedStore } from './seed';
+import { mfloat } from './dates';
+import type { Phase, PhaseTemplate, Project, Staff, Store, WorkItem } from './types';
+import type { ParsedNode } from '../import/parseSchedule';
 
 export interface LoadResult {
   store: Store;
   source: 'supabase' | 'local';
 }
 
+// 9 rolling weeks from this week's Monday, for the capacity grid header.
+function currentWeeks(): string[] {
+  const d = new Date();
+  const day = (d.getDay() + 6) % 7; // Mon=0
+  d.setDate(d.getDate() - day);
+  const out: string[] = [];
+  for (let i = 0; i < 9; i++) {
+    out.push(new Date(d.getTime() + i * 7 * 864e5).toISOString().slice(0, 10));
+  }
+  return out;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function buildTree(rows: any[]): WorkItem[] {
+  const map = new Map<string, WorkItem>();
+  rows.forEach((r) =>
+    map.set(r.id, {
+      id: r.id,
+      projectId: r.project_id,
+      parentId: r.parent_id,
+      level: r.level,
+      title: r.title,
+      start: r.start_date,
+      end: r.end_date,
+      progress: r.progress ?? 0,
+      isMilestone: !!r.is_milestone,
+      assignee: r.assignee_id,
+      responsible: r.responsible,
+      sort: r.sort ?? 0,
+      children: [],
+    }),
+  );
+  const roots: WorkItem[] = [];
+  map.forEach((n) => {
+    if (n.parentId && map.has(n.parentId)) map.get(n.parentId)!.children.push(n);
+    else roots.push(n);
+  });
+  const sortRec = (arr: WorkItem[]) => {
+    arr.sort((a, b) => a.sort - b.sort);
+    arr.forEach((c) => sortRec(c.children));
+  };
+  sortRec(roots);
+  return roots;
+}
+
+// Roll a tree's progress upward (avg of children); leaves keep their own value.
+function rollup(n: WorkItem): number {
+  if (!n.children.length) return n.progress;
+  let sum = 0;
+  n.children.forEach((c) => (sum += rollup(c)));
+  n.progress = Math.round(sum / n.children.length);
+  return n.progress;
+}
+
+function phasesFromTree(tree: WorkItem[]): Phase[] {
+  return tree
+    .filter((n) => n.start && n.end)
+    .map((n) => ({
+      key: n.title.slice(0, 6),
+      name: n.title,
+      start: n.start!,
+      end: n.end!,
+      sAbs: mfloat(n.start!),
+      eAbs: mfloat(n.end!),
+      progress: n.progress,
+    }));
+}
+
 export async function loadStore(sb: SupabaseClient | null): Promise<LoadResult> {
   if (!sb) return { store: buildSeedStore(), source: 'local' };
-
   try {
-    const [projRes, staffRes, wfRes, tplRes] = await Promise.all([
+    const [projRes, staffRes, wfRes, tplRes, wiRes, setRes] = await Promise.all([
       sb.from('projects').select('*').order('code', { ascending: true }),
       sb.from('staff').select('*').order('created_at', { ascending: true }),
       sb.from('workflow_phases').select('*').order('sort', { ascending: true }),
       sb.from('phase_templates').select('*').order('created_at', { ascending: true }),
+      sb.from('work_items').select('*').order('sort', { ascending: true }),
+      sb.from('settings').select('*'),
     ]);
-
     if (projRes.error) throw projRes.error;
 
-    const projects: ProjectInput[] = (projRes.data || []).map((p) => ({
-      id: p.id,
-      code: p.code || '',
-      name: p.name,
-      client: p.client || '—',
-      cat: p.category || 'Residencial',
-      color: p.color || 'red',
-      status: (p.status || 'Active') as ProjectInput['status'],
-      start: p.start_date || '2026-01-01',
-      end: p.end_date || '2026-12-31',
-    }));
+    const wiByProject = new Map<string, unknown[]>();
+    (wiRes.data || []).forEach((r) => {
+      const arr = wiByProject.get(r.project_id) || [];
+      arr.push(r);
+      wiByProject.set(r.project_id, arr);
+    });
 
-    const staff: StaffInput[] = (staffRes.data || []).map((s) => ({
+    const projects: Project[] = (projRes.data || []).map((p) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const tree = buildTree((wiByProject.get(p.id) as any[]) || []);
+      tree.forEach(rollup);
+      const phases = phasesFromTree(tree);
+      const start = p.start_date || phases[0]?.start || '2026-01-01';
+      const end = p.end_date || phases[phases.length - 1]?.end || '2026-12-31';
+      const sAbs = phases.length ? Math.min(...phases.map((x) => x.sAbs)) : mfloat(start);
+      const eAbs = phases.length ? Math.max(...phases.map((x) => x.eAbs)) : mfloat(end);
+      const overall = phases.length
+        ? Math.round(phases.reduce((a, x) => a + x.progress, 0) / phases.length)
+        : 0;
+      return {
+        id: p.id,
+        code: p.code || '',
+        name: p.name,
+        client: p.client || '—',
+        cat: p.category || 'Residencial',
+        color: p.color || 'red',
+        status: (p.status || 'Active') as Project['status'],
+        start,
+        end,
+        sAbs,
+        eAbs,
+        phases,
+        overall,
+        assigned: 0,
+        tree,
+      };
+    });
+
+    const weekDates = currentWeeks();
+    const staff: Staff[] = (staffRes.data || []).map((s) => ({
       id: s.id,
       name: s.name,
       role: s.role || 'Diseñador',
-      access: (s.access || 'staff') as StaffInput['access'],
+      access: (s.access || 'staff') as Staff['access'],
       color: s.color || '#52617A',
-      capacity: s.capacity ?? 40,
-      email: s.email || undefined,
-    }));
-
-    const workflowPhases: PhaseDef[] = (wfRes.data || []).map((w) => ({
-      key: w.key,
-      name: w.name,
-      w: Number(w.weight),
+      capacity: s.capacity ?? 42,
+      initials: (s.name || '?')
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((w: string) => w[0])
+        .join('')
+        .toUpperCase(),
+      email: s.email || '',
+      assign: [],
+      pct: weekDates.map(() => 0),
     }));
 
     const templates: PhaseTemplate[] = (tplRes.data || []).map((t) => ({
@@ -62,34 +160,97 @@ export async function loadStore(sb: SupabaseClient | null): Promise<LoadResult> 
       phases: Array.isArray(t.phases) ? t.phases : [],
     }));
 
-    // If the project is empty (schema created but not seeded), fall back to the
-    // local sample so the app is never blank.
-    if (!projects.length && !staff.length) {
-      return { store: buildSeedStore(), source: 'local' };
-    }
+    const settingRow = (setRes.data || []).find((r) => r.key === 'billable_hours_per_week');
+    const billable = settingRow ? Number(settingRow.value) || 42 : 42;
 
-    const store = buildStore(projects, staff, { workflowPhases, templates });
-    return { store, source: 'supabase' };
+    const spans = projects.flatMap((p) => [Math.floor(p.sAbs), Math.ceil(p.eAbs)]);
+    const tlStart = spans.length ? Math.min(...spans) : 2025 * 12;
+    const tlEnd = (spans.length ? Math.max(...spans) : 2028 * 12) + 1;
+
+    return {
+      store: {
+        projects,
+        staff,
+        milestones: [],
+        deliverables: [],
+        phases: (wfRes.data || []).map((w) => ({ key: w.key, name: w.name, w: Number(w.weight) })),
+        templates,
+        weekDates,
+        tlStart,
+        tlEnd,
+        billableHoursPerWeek: billable,
+      },
+      source: 'supabase',
+    };
   } catch {
     return { store: buildSeedStore(), source: 'local' };
   }
 }
 
-// ---- write-through helpers (best-effort; UI is optimistic) -----------------
-
+// ---- write helpers (best-effort; UI is optimistic) -------------------------
 const swallow = () => {};
-
 export function insertRow(sb: SupabaseClient | null, table: string, row: Record<string, unknown>) {
-  if (!sb) return;
-  sb.from(table).insert(row).then(swallow, swallow);
+  if (sb) sb.from(table).insert(row).then(swallow, swallow);
 }
-
 export function updateRow(
   sb: SupabaseClient | null,
   table: string,
   match: Record<string, unknown>,
   patch: Record<string, unknown>,
 ) {
-  if (!sb) return;
-  sb.from(table).update(patch).match(match).then(swallow, swallow);
+  if (sb) sb.from(table).update(patch).match(match).then(swallow, swallow);
+}
+export function deleteRow(sb: SupabaseClient | null, table: string, match: Record<string, unknown>) {
+  if (sb) sb.from(table).delete().match(match).then(swallow, swallow);
+}
+
+// Persist an imported project + its parsed tree. Returns the new project id.
+export async function persistImportedProject(
+  sb: SupabaseClient,
+  project: { code: string; name: string; client: string; category: string; color: string; start: string; end: string },
+  nodes: ParsedNode[],
+): Promise<string> {
+  const { data, error } = await sb
+    .from('projects')
+    .insert({
+      code: project.code,
+      name: project.name,
+      client: project.client,
+      category: project.category,
+      color: project.color,
+      status: 'Active',
+      start_date: project.start,
+      end_date: project.end,
+    })
+    .select('id')
+    .single();
+  if (error) throw error;
+  const projectId = data.id as string;
+
+  const flat: Record<string, unknown>[] = [];
+  const walk = (arr: ParsedNode[], parentId: string | null) => {
+    arr.forEach((n, i) => {
+      const id = crypto.randomUUID();
+      flat.push({
+        id,
+        project_id: projectId,
+        parent_id: parentId,
+        level: n.level,
+        title: n.title,
+        start_date: n.start,
+        end_date: n.end,
+        progress: 0,
+        is_milestone: n.isMilestone,
+        responsible: n.responsible,
+        sort: i,
+      });
+      walk(n.children, id);
+    });
+  };
+  walk(nodes, null);
+  if (flat.length) {
+    const { error: wiErr } = await sb.from('work_items').insert(flat);
+    if (wiErr) throw wiErr;
+  }
+  return projectId;
 }

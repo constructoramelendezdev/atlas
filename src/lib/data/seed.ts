@@ -131,6 +131,7 @@ export function buildStore(
       phases,
       overall,
       assigned: 0,
+      tree: [],
     };
   });
 
@@ -228,6 +229,7 @@ export function buildStore(
     weekDates,
     tlStart,
     tlEnd,
+    billableHoursPerWeek: 42,
   };
 }
 

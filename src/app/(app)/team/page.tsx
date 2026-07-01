@@ -6,7 +6,7 @@ import { heat } from '@/lib/data/dates';
 import { newActionBtn } from '@/components/ui';
 
 export default function Team() {
-  const { store, isAdmin, openNewStaff, openEditStaff } = useStore();
+  const { store, isAdmin, openNewStaff, openEditStaff, deleteStaff } = useStore();
 
   return (
     <div style={{ padding: '22px 24px 40px' }}>
@@ -40,6 +40,13 @@ export default function Team() {
                   style={{ width: 30, height: 30, border: '1px solid #E7E5E0', borderRadius: 8, background: '#fff', cursor: 'pointer', fontSize: 13, color: '#9a958e', flex: '0 0 30px' }}
                 >
                   ⚙
+                </button>
+                <button
+                  onClick={() => { if (confirm(`¿Eliminar a ${p.name}?`)) deleteStaff(p.id); }}
+                  title="Eliminar personal"
+                  style={{ width: 30, height: 30, border: '1px solid #EFE3E3', borderRadius: 8, background: '#fff', cursor: 'pointer', fontSize: 12, color: '#C0392B', flex: '0 0 30px' }}
+                >
+                  ✕
                 </button>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 14 }}>

@@ -8,34 +8,40 @@ import { newActionBtn } from '@/components/ui';
 export default function Settings() {
   const {
     store,
-    role,
     isAdmin,
     openNewStaff,
     openEditStaff,
+    deleteStaff,
     renamePhase,
     setPhaseWeight,
     removePhase,
     addPhase,
     applyTemplate,
     saveTemplate,
+    setBillableHours,
   } = useStore();
 
   const [npKey, setNpKey] = useState('');
   const [npName, setNpName] = useState('');
   const [tplName, setTplName] = useState('');
+  const [hours, setHours] = useState(String(store.billableHoursPerWeek));
 
-  const locked = !isAdmin;
   const badge: React.CSSProperties = { fontSize: 10, fontWeight: 800, color: '#fff', background: ACCENT, borderRadius: 6, padding: '4px 7px', flex: '0 0 auto', minWidth: 46, textAlign: 'center' };
   const addBtn: React.CSSProperties = { height: 38, padding: '0 14px', border: 'none', borderRadius: 9, background: ACCENT, color: '#fff', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' };
   const applyBtn: React.CSSProperties = { height: 32, padding: '0 13px', border: '1px solid #E2E0DB', borderRadius: 8, background: '#fff', fontSize: 12, fontWeight: 600, color: '#1A1A1A', cursor: 'pointer' };
 
   return (
     <div style={{ padding: '22px 24px 48px', maxWidth: 1100 }}>
-      {locked && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#FBEFD8', border: '1px solid #F1DDB0', borderRadius: 11, padding: '12px 15px', marginBottom: 18, fontSize: 12.5, color: '#9A5A00', fontWeight: 600 }}>
-          Solo el rol Admin puede modificar la configuración. Estás en modo {ACCESS_ES[role]}.
+      <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: 20, marginBottom: 18, display: 'flex', alignItems: 'center', gap: 16 }}>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>Horas facturables por semana</div>
+          <div style={{ fontSize: 12, color: '#9a958e', marginTop: 2 }}>Capacidad estándar del equipo. Se usa como base para la utilización y para el personal nuevo.</div>
         </div>
-      )}
+        <input value={hours} onChange={(e) => setHours(e.target.value)} type="number" className="mono"
+          style={{ width: 80, height: 38, border: '1px solid #E2E0DB', borderRadius: 8, textAlign: 'center', fontSize: 14 }} />
+        <span style={{ fontSize: 12, color: '#a39e97' }}>h/sem</span>
+        <button onClick={() => setBillableHours(Number(hours))} style={addBtn}>Guardar</button>
+      </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18, marginBottom: 18, alignItems: 'start' }}>
         {/* phases */}
         <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: 20 }}>
@@ -47,14 +53,14 @@ export default function Settings() {
               <input
                 value={ph.name}
                 onChange={(e) => renamePhase(idx, e.target.value)}
-                disabled={locked}
+                disabled={false}
                 style={{ flex: 1, height: 36, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 11px', fontSize: 13, background: isAdmin ? '#fff' : '#F6F5F2', color: '#1A1A1A' }}
               />
               <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
                 <input
                   value={Math.round(ph.w * 100)}
                   onChange={(e) => setPhaseWeight(idx, e.target.value)}
-                  disabled={locked}
+                  disabled={false}
                   className="mono"
                   style={{ width: 52, height: 36, border: '1px solid #E2E0DB', borderRadius: 8, textAlign: 'center', fontSize: 12, background: isAdmin ? '#fff' : '#F6F5F2' }}
                 />
@@ -145,6 +151,10 @@ export default function Settings() {
               <span style={{ fontSize: 10.5, fontWeight: 700, color: ap[0], background: ap[1], borderRadius: 6, padding: '3px 8px', flex: '0 0 auto' }}>{ACCESS_ES[s.access as Access]}</span>
               <button onClick={() => openEditStaff(s.id)} title="Editar información" style={{ ...applyBtn, marginLeft: 'auto' }}>
                 Editar
+              </button>
+              <button onClick={() => { if (confirm(`¿Eliminar a ${s.name}?`)) deleteStaff(s.id); }} title="Eliminar personal"
+                style={{ ...applyBtn, color: '#C0392B', borderColor: '#EFE3E3' }}>
+                Eliminar
               </button>
             </div>
           );
