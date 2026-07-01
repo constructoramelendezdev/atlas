@@ -47,6 +47,7 @@ export default function Settings() {
     deleteRole,
     setRolePhaseHours,
     setPhaseDefaultRole,
+    setRoleOverhead,
   } = useStore();
 
   const [npKey, setNpKey] = useState('');
@@ -243,11 +244,16 @@ export default function Settings() {
       {section === 'roles' && (
       <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: 20, marginBottom: 18 }}>
         <div style={{ fontSize: 14, fontWeight: 700 }}>Configuración por rol</div>
-        <div style={{ fontSize: 12, color: '#9a958e', marginTop: 2, marginBottom: 14 }}>Renombra roles del equipo y define las horas semanales que cada rol dedica por fase (se usa para prellenar asignaciones).</div>
+        <div style={{ fontSize: 12, color: '#9a958e', marginTop: 2, marginBottom: 14 }}>Renombra roles, define el <b>overhead</b> por defecto (tiempo no facturable: reuniones, admin) y las horas semanales por fase.</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
           {store.roles.map((r) => (
-            <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 4, border: '1px solid #E7E5E0', borderRadius: 8, padding: '4px 4px 4px 8px' }}>
+            <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 6, border: '1px solid #E7E5E0', borderRadius: 8, padding: '4px 4px 4px 8px' }}>
               <input value={r.name} onChange={(e) => renameRole(r.id, e.target.value)} style={{ border: 'none', outline: 'none', fontSize: 12.5, fontWeight: 600, width: Math.max(80, r.name.length * 7) }} />
+              <span title="Overhead por defecto (no facturable)" style={{ display: 'inline-flex', alignItems: 'center', gap: 2, borderLeft: '1px solid #ECEAE5', paddingLeft: 6 }}>
+                <input defaultValue={r.overheadPct} onBlur={(e) => setRoleOverhead(r.id, Number(e.target.value) || 0)} type="number" className="mono" title="Overhead por defecto %"
+                  style={{ width: 38, height: 24, border: '1px solid #E2E0DB', borderRadius: 6, textAlign: 'center', fontSize: 11 }} />
+                <span style={{ fontSize: 10.5, color: '#a39e97' }}>% oh</span>
+              </span>
               <button onClick={() => { if (confirm(`¿Eliminar el rol "${r.name}"?`)) deleteRole(r.id); }} title="Eliminar rol" style={{ width: 22, height: 22, border: 'none', borderRadius: 6, background: '#F4F2ED', color: '#C0392B', cursor: 'pointer', fontSize: 10 }}>✕</button>
             </div>
           ))}

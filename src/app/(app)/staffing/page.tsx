@@ -65,12 +65,23 @@ function makeBuckets(startISO: string, endISO: string, gran: Gran): Bucket[] {
   return out;
 }
 
+interface OhDraft { start: string; end: string; pct: string; note: string }
+
 export default function Staffing() {
-  const { store } = useStore();
+  const { store, addOverhead, removeOverhead } = useStore();
   const [gran, setGran] = useState<Gran>('month');
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [ohDraft, setOhDraft] = useState<Record<string, OhDraft>>({});
+  const draftOf = (id: string): OhDraft => ohDraft[id] || { start: '', end: '', pct: '', note: '' };
+  const setDraft = (id: string, patch: Partial<OhDraft>) => setOhDraft((m) => ({ ...m, [id]: { ...draftOf(id), ...patch } }));
 
   const projById = useMemo(() => new Map(store.projects.map((p) => [p.id, p])), [store.projects]);
+  const roleOverhead = (roleName: string) => store.roles.find((r) => r.name === roleName)?.overheadPct || 0;
+  const overheadOf = (staffId: string, roleName: string, b: Bucket) => {
+    let pct = roleOverhead(roleName);
+    store.overhead.forEach((o) => { if (o.staffId === staffId && o.start <= b.e && o.end >= b.s) pct += o.pct; });
+    return pct;
+  };
 
   const spanOf = (a: { projectId: string; workItemId: string | null }): [string, string] | null => {
     const p = projById.get(a.projectId);
@@ -108,9 +119,10 @@ export default function Staffing() {
   });
   const leftCell: React.CSSProperties = { position: 'sticky', left: 0, zIndex: 5, flex: '0 0 230px', width: 230, background: '#fff', borderRight: '1px solid #ECEAE5', display: 'flex', alignItems: 'center', gap: 10, padding: '0 16px' };
   const leftSub: React.CSSProperties = { ...leftCell, background: '#FBFBF9', gap: 9, padding: '0 16px 0 40px' };
+  const ohInp: React.CSSProperties = { height: 30, border: '1px solid #E2E0DB', borderRadius: 7, padding: '0 8px', fontSize: 12 };
 
   const avg = buckets.map((b) => {
-    const vals = store.staff.map((s) => utilOf(s.id, s.capacity, b).pct);
+    const vals = store.staff.map((s) => utilOf(s.id, s.capacity, b).pct + overheadOf(s.id, s.role, b));
     const a = vals.length ? Math.round(vals.reduce((x, y) => x + y, 0) / vals.length) : 0;
     return { v: a, h: heat(a) };
   });
@@ -125,7 +137,7 @@ export default function Staffing() {
     <div style={{ padding: '22px 24px 40px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
         <div style={{ fontSize: 13, color: '#8d8983' }}>
-          Utilización = horas asignadas ÷ capacidad. <span style={{ color: ACCENT, fontWeight: 600 }}>Más de 100%</span> = sobreasignado.
+          Carga total = facturable + overhead (no facturable). <span style={{ color: ACCENT, fontWeight: 600 }}>Más de 100%</span> = sobreasignado. Expande una persona para ver y agregar overhead.
         </div>
         <div style={{ display: 'flex', background: '#fff', border: '1px solid #E7E5E0', borderRadius: 9, padding: 3, marginLeft: 4 }}>
           {GRANS.map((g) => {
@@ -177,8 +189,10 @@ export default function Staffing() {
                     </div>
                     {buckets.map((b, i) => {
                       const u = utilOf(s.id, s.capacity, b);
-                      const h = heat(u.pct);
-                      return <div key={i} style={cell(h.bg, h.fg, false)} title={`${s.name} · ${b.label} ${b.sub}: ${u.hours}h/sem · ${(u.hours / (s.capacity || 1)).toFixed(2)} FTE`}>{u.pct}%</div>;
+                      const oh = overheadOf(s.id, s.role, b);
+                      const total = u.pct + oh;
+                      const h = heat(total);
+                      return <div key={i} style={cell(h.bg, h.fg, false)} title={`${s.name} · ${b.label} ${b.sub}\nFacturable: ${u.hours}h (${u.pct}%)\nOverhead: ${oh}%\nTotal: ${total}% · ${((u.hours / (s.capacity || 1)) + oh / 100).toFixed(2)} FTE`}>{total}%</div>;
                     })}
                   </div>
                   {isOpen && (
@@ -202,6 +216,35 @@ export default function Staffing() {
                         );
                       })}
                       {!mine.length && <div style={{ ...leftSub, height: 38, color: '#a39e97', fontSize: 11.5 }}>Sin asignaciones.</div>}
+                      {/* overhead row */}
+                      <div style={{ display: 'flex', height: 40, borderBottom: '1px solid #F4F2ED', background: '#FBF7FB' }}>
+                        <div style={leftSub}><span style={{ fontSize: 11.5, fontWeight: 600, color: '#6D3BD1' }}>Overhead (no facturable)</span></div>
+                        {buckets.map((b, i) => {
+                          const oh = overheadOf(s.id, s.role, b);
+                          return <div key={i} style={{ flex: `0 0 ${BW}px`, width: BW, borderLeft: '1px solid #F4F2ED', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11.5, fontWeight: 600, color: oh > 0 ? '#4F2A99' : '#cfcac3', fontFamily: "'JetBrains Mono',monospace" }}>{oh}%</div>;
+                        })}
+                      </div>
+                      {/* overhead management */}
+                      <div style={{ padding: '10px 16px 12px 40px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 11, color: '#9a958e', fontWeight: 600 }}>Agregar overhead:</span>
+                          <input type="date" value={draftOf(s.id).start} onChange={(e) => setDraft(s.id, { start: e.target.value })} style={ohInp} />
+                          <span style={{ fontSize: 11, color: '#a39e97' }}>→</span>
+                          <input type="date" value={draftOf(s.id).end} onChange={(e) => setDraft(s.id, { end: e.target.value })} style={ohInp} />
+                          <input type="number" placeholder="%" value={draftOf(s.id).pct} onChange={(e) => setDraft(s.id, { pct: e.target.value })} className="mono" style={{ ...ohInp, width: 56, textAlign: 'center' }} />
+                          <input placeholder="Motivo (evento, planeación…)" value={draftOf(s.id).note} onChange={(e) => setDraft(s.id, { note: e.target.value })} style={{ ...ohInp, width: 220 }} />
+                          <button onClick={() => { const d = draftOf(s.id); addOverhead(s.id, d.start, d.end, Number(d.pct) || 0, d.note); setOhDraft((m) => ({ ...m, [s.id]: { start: '', end: '', pct: '', note: '' } })); }}
+                            style={{ height: 30, padding: '0 12px', border: 'none', borderRadius: 7, background: ACCENT, color: '#fff', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}>+ Agregar</button>
+                        </div>
+                        {store.overhead.filter((o) => o.staffId === s.id).map((o) => (
+                          <div key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5 }}>
+                            <span style={{ fontWeight: 700, color: '#4F2A99', background: '#E8DEFA', borderRadius: 5, padding: '2px 6px' }}>{o.pct}%</span>
+                            <span className="mono" style={{ color: '#6b6760' }}>{o.start} → {o.end}</span>
+                            {o.note && <span style={{ color: '#8d8983' }}>{o.note}</span>}
+                            <button onClick={() => removeOverhead(o.id)} title="Quitar" style={{ width: 22, height: 22, border: '1px solid #EFE3E3', borderRadius: 6, background: '#fff', color: '#C0392B', cursor: 'pointer', fontSize: 10 }}>✕</button>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>

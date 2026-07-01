@@ -39,6 +39,16 @@ export interface Role {
   id: string;
   name: string;
   sort: number;
+  overheadPct: number; // default non-billable %
+}
+
+export interface Overhead {
+  id: string;
+  staffId: string;
+  start: string; // ISO
+  end: string; // ISO
+  pct: number;
+  note: string;
 }
 export interface RolePhaseHours {
   role: string;
@@ -131,6 +141,7 @@ export interface Store {
   assignments: ProjectAssignment[];
   roles: Role[];
   rolePhaseHours: RolePhaseHours[];
+  overhead: Overhead[];
   weekDates: string[]; // ISO of the 9 capacity weeks
   tlStart: number; // timeline start (abs month)
   tlEnd: number; // timeline end (abs month)

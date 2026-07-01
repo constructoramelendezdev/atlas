@@ -102,6 +102,9 @@ interface StoreContextValue {
   deleteRole: (id: string) => void;
   setRolePhaseHours: (role: string, phaseKey: string, hours: number) => void;
   setPhaseDefaultRole: (idx: number, role: string) => void;
+  setRoleOverhead: (id: string, pct: number) => void;
+  addOverhead: (staffId: string, start: string, end: string, pct: number, note: string) => void;
+  removeOverhead: (id: string) => void;
 
   templatePreview: ParsedSchedule | null;
   importTemplate: (file: File, code?: string) => Promise<void>;
@@ -553,7 +556,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // ---- roles + role config ----
   const addRole = useCallback((name: string) => {
     if (!name.trim() || store.roles.some((r) => r.name === name)) return;
-    const role: Role = { id: crypto.randomUUID(), name: name.trim(), sort: store.roles.length };
+    const role: Role = { id: crypto.randomUUID(), name: name.trim(), sort: store.roles.length, overheadPct: 0 };
     store.roles.push(role);
     insertRow(sb, 'roles', { name: role.name, sort: role.sort });
     bump();
@@ -582,6 +585,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const setPhaseDefaultRole = useCallback((idx: number, role: string) => {
     store.phases[idx].defaultRole = role || undefined;
     updateRow(sb, 'workflow_phases', { key: store.phases[idx].key }, { default_role: role || null });
+    bump();
+  }, [sb, store, bump]);
+
+  // ---- overhead (non-billable %) ----
+  const setRoleOverhead = useCallback((id: string, pct: number) => {
+    const r = store.roles.find((x) => x.id === id);
+    if (!r) return;
+    r.overheadPct = pct;
+    updateRow(sb, 'roles', { id }, { overhead_pct: pct });
+    bump();
+  }, [sb, store, bump]);
+  const addOverhead = useCallback((staffId: string, start: string, end: string, pct: number, note: string) => {
+    if (!staffId || !start || !end) return;
+    const id = crypto.randomUUID();
+    store.overhead.push({ id, staffId, start, end, pct, note });
+    insertRow(sb, 'overhead', { id, staff_id: staffId, start_date: start, end_date: end, pct, note });
+    bump();
+  }, [sb, store, bump]);
+  const removeOverhead = useCallback((id: string) => {
+    store.overhead = store.overhead.filter((o) => o.id !== id);
+    deleteRow(sb, 'overhead', { id });
     bump();
   }, [sb, store, bump]);
 
@@ -680,6 +704,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       addAssignment, removeAssignment,
       setDeps, applyReschedule,
       addRole, renameRole, deleteRole, setRolePhaseHours, setPhaseDefaultRole,
+      setRoleOverhead, addOverhead, removeOverhead,
       templatePreview, importTemplate, clearTemplatePreview, saveScheduleTemplate, useTemplateForProject,
       renamePhase, setPhaseWeight, removePhase, addPhase, applyTemplate, saveTemplate, setBillableHours,
       nextCode: () => nextCodeFrom(store),
@@ -692,6 +717,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       importSchedule, clearImport, submitProject, submitStaff, deleteStaff, deleteProject, toggleWorkItem, deleteWorkItem,
       updateWorkItem, addWorkItem, addAssignment, removeAssignment,
       setDeps, applyReschedule, addRole, renameRole, deleteRole, setRolePhaseHours, setPhaseDefaultRole,
+      setRoleOverhead, addOverhead, removeOverhead,
       templatePreview, importTemplate, clearTemplatePreview, saveScheduleTemplate, useTemplateForProject,
       renamePhase, setPhaseWeight, removePhase, addPhase, applyTemplate, saveTemplate, setBillableHours, load,
     ],

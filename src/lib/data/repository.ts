@@ -87,7 +87,7 @@ function phasesFromTree(tree: WorkItem[]): Phase[] {
 export async function loadStore(sb: SupabaseClient | null): Promise<LoadResult> {
   if (!sb) return { store: buildSeedStore(), source: 'local' };
   try {
-    const [projRes, staffRes, wfRes, tplRes, wiRes, setRes, asgRes, rolesRes, rphRes] = await Promise.all([
+    const [projRes, staffRes, wfRes, tplRes, wiRes, setRes, asgRes, rolesRes, rphRes, ohRes] = await Promise.all([
       sb.from('projects').select('*').order('code', { ascending: true }),
       sb.from('staff').select('*').order('created_at', { ascending: true }),
       sb.from('workflow_phases').select('*').order('sort', { ascending: true }),
@@ -97,6 +97,7 @@ export async function loadStore(sb: SupabaseClient | null): Promise<LoadResult> 
       sb.from('assignments').select('*'),
       sb.from('roles').select('*').order('sort', { ascending: true }),
       sb.from('role_phase_hours').select('*'),
+      sb.from('overhead').select('*'),
     ]);
     if (projRes.error) throw projRes.error;
 
@@ -210,8 +211,9 @@ export async function loadStore(sb: SupabaseClient | null): Promise<LoadResult> 
         phases: (wfRes.data || []).map((w) => ({ key: w.key, name: w.name, w: Number(w.weight), defaultRole: w.default_role || undefined })),
         templates,
         assignments,
-        roles: (rolesRes.data || []).map((r) => ({ id: r.id, name: r.name, sort: r.sort ?? 0 })),
+        roles: (rolesRes.data || []).map((r) => ({ id: r.id, name: r.name, sort: r.sort ?? 0, overheadPct: Number(r.overhead_pct) || 0 })),
         rolePhaseHours: (rphRes.data || []).map((r) => ({ role: r.role, phaseKey: r.phase_key, hours: Number(r.hours) || 0 })),
+        overhead: (ohRes.data || []).map((o) => ({ id: o.id, staffId: o.staff_id, start: o.start_date, end: o.end_date, pct: Number(o.pct) || 0, note: o.note || '' })),
         weekDates,
         tlStart,
         tlEnd,
