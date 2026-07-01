@@ -4,6 +4,17 @@
 //
 // The layout is positional: columns are x-ranges, hierarchy is the indentation
 // (x0) of the task-name column. Validated against the Sinara schedule.
+//
+// `scheduleFromPages` is the pure, environment-agnostic core: it takes text
+// fragments already extracted (per page) and returns the tree. Both the browser
+// and the (legacy) Node path feed it, so the extraction engine can differ while
+// the parsing logic stays identical.
+
+export interface Frag {
+  x: number;
+  y: number;
+  s: string;
+}
 
 export interface ParsedNode {
   title: string;
@@ -23,29 +34,26 @@ export interface ParsedSchedule {
   taskCount: number;
 }
 
-interface Frag { x: number; y: number; s: string }
 interface Row {
-  id: string;
   name: string;
   nameX: number | null;
   durStart: string;
   fin: string;
-  pred: string;
   resp: string;
   level: number;
   start: string | null;
   end: string | null;
   dur: number | null;
-  path: number[]; // indices of ancestors
+  path: number[];
 }
 
-const LEVELS_ES = ['phase', 'subphase', 'task', 'subtask'] as const;
+const LEVELS = ['phase', 'subphase', 'task', 'subtask'] as const;
 
 function isoDate(d: string | undefined): string | null {
   if (!d) return null;
   const m = d.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
   if (!m) return null;
-  let [, dd, mm, yy] = m;
+  const [, dd, mm, yy] = m;
   let year = parseInt(yy, 10);
   if (year < 80) year += 2000;
   else if (year < 100) year += 1900;
@@ -60,47 +68,23 @@ function durOf(s: string): number | null {
   return m ? parseInt(m[1], 10) : null;
 }
 
-export async function parseScheduleBuffer(
-  data: Uint8Array,
-  responsibleCode = 'GDIS',
-): Promise<ParsedSchedule> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const doc = await pdfjs.getDocument({
-    data,
-    useWorkerFetch: false,
-    isEvalSupported: false,
-    disableFontFace: true,
-  }).promise;
-
+export function scheduleFromPages(pages: Frag[][], responsibleCode = 'GDIS'): ParsedSchedule {
   const rows: Row[] = [];
   let projectName = 'Proyecto importado';
 
-  for (let p = 1; p <= doc.numPages; p++) {
-    const page = await doc.getPage(p);
-    const content = await page.getTextContent();
-    const frags: Frag[] = [];
-    for (const it of content.items) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const item = it as any;
-      const s = (item.str || '').trim();
-      if (!s) continue;
-      const x = item.transform[4];
-      const y = item.transform[5];
-      if (x < 309) frags.push({ x, y, s }); // drop the gantt-bar region
-    }
-    frags.sort((a, b) => (Math.abs(a.y - b.y) > 2.5 ? b.y - a.y : a.x - b.x));
+  for (const frags of pages) {
+    const left = frags.filter((f) => f.x < 309); // drop the gantt-bar region
+    left.sort((a, b) => (Math.abs(a.y - b.y) > 2.5 ? b.y - a.y : a.x - b.x));
 
-    // cluster fragments into rows by y
     const clusters: { y: number; items: Frag[] }[] = [];
-    for (const f of frags) {
+    for (const f of left) {
       const last = clusters[clusters.length - 1];
       if (last && Math.abs(last.y - f.y) <= 2.5) last.items.push(f);
       else clusters.push({ y: f.y, items: [f] });
     }
 
     for (const c of clusters) {
-      const cell = { id: '', name: '', nameX: null as number | null, durStart: '', fin: '', pred: '', resp: '' };
+      const cell = { id: '', name: '', nameX: null as number | null, durStart: '', fin: '', resp: '' };
       for (const f of c.items.sort((a, b) => a.x - b.x)) {
         if (f.x < 48) cell.id += f.s;
         else if (f.x < 145) {
@@ -108,19 +92,17 @@ export async function parseScheduleBuffer(
           if (cell.nameX === null) cell.nameX = f.x;
         } else if (f.x < 186) cell.durStart += ' ' + f.s;
         else if (f.x < 222) cell.fin += ' ' + f.s;
-        else if (f.x < 274) cell.pred += ' ' + f.s;
-        else cell.resp += ' ' + f.s;
+        else if (f.x < 274) {
+          /* predecessors — ignored */
+        } else cell.resp += ' ' + f.s;
       }
       if (!/^\d+$/.test(cell.id.trim())) continue;
-      if (cell.name && cell.nameX !== null && cell.name.toUpperCase().includes('PROYECTO') && rows.length === 0)
-        projectName = cell.name;
+      if (rows.length === 0 && cell.name.toUpperCase().includes('PROYECTO')) projectName = cell.name;
       rows.push({
-        id: cell.id.trim(),
         name: cell.name,
         nameX: cell.nameX,
         durStart: cell.durStart,
         fin: cell.fin,
-        pred: cell.pred,
         resp: cell.resp.trim(),
         level: 0,
         start: lastDate(cell.durStart),
@@ -152,7 +134,6 @@ export async function parseScheduleBuffer(
   };
   rows.forEach((r) => (r.level = levelOf(r.nameX)));
 
-  // attach ancestor path (row indices) using a level stack
   const stack: number[] = [];
   rows.forEach((r, i) => {
     while (stack.length && rows[stack[stack.length - 1]].level >= r.level) stack.pop();
@@ -160,7 +141,6 @@ export async function parseScheduleBuffer(
     stack.push(i);
   });
 
-  // keep rows matching the responsible code, plus their ancestors
   const code = responsibleCode.toUpperCase();
   const keep = new Set<number>();
   let taskCount = 0;
@@ -172,12 +152,10 @@ export async function parseScheduleBuffer(
     }
   });
 
-  // build nested tree from kept rows (in document order)
   const roots: ParsedNode[] = [];
   const nodeStack: { level: number; node: ParsedNode }[] = [];
   rows.forEach((r, i) => {
-    if (!keep.has(i)) return;
-    if (r.level === 0) return; // skip the project root row itself
+    if (!keep.has(i) || r.level === 0) return;
     let start = r.start;
     let end = r.end;
     if (!start && end) start = end;
@@ -185,7 +163,7 @@ export async function parseScheduleBuffer(
     const isMs = (r.dur === 0 || r.dur === null) && !!start && start === end;
     const node: ParsedNode = {
       title: r.name,
-      level: LEVELS_ES[Math.min(r.level - 1, 3)],
+      level: LEVELS[Math.min(r.level - 1, 3)],
       start,
       end,
       durationDays: r.dur,
@@ -199,7 +177,6 @@ export async function parseScheduleBuffer(
     nodeStack.push({ level: r.level, node });
   });
 
-  // fill missing phase/subphase dates from their children
   const fill = (n: ParsedNode): [string | null, string | null] => {
     if (!n.children.length) return [n.start, n.end];
     let s = n.start;
@@ -216,4 +193,34 @@ export async function parseScheduleBuffer(
   roots.forEach(fill);
 
   return { projectName, responsibleCode: code, nodes: roots, taskCount };
+}
+
+// Node/server path (kept for small files / server use). Browser path lives in
+// parseScheduleClient.ts.
+export async function parseScheduleBuffer(
+  data: Uint8Array,
+  responsibleCode = 'GDIS',
+): Promise<ParsedSchedule> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const doc = await pdfjs.getDocument({
+    data,
+    useWorkerFetch: false,
+    isEvalSupported: false,
+    disableFontFace: true,
+  }).promise;
+  const pages: Frag[][] = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const page = await doc.getPage(p);
+    const content = await page.getTextContent();
+    const frags: Frag[] = [];
+    for (const it of content.items) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const item = it as any;
+      const s = (item.str || '').trim();
+      if (s) frags.push({ x: item.transform[4], y: item.transform[5], s });
+    }
+    pages.push(frags);
+  }
+  return scheduleFromPages(pages, responsibleCode);
 }

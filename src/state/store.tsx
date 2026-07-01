@@ -232,16 +232,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setImportError(null);
     setImportPreview(null);
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('code', code);
-      const res = await fetch('/api/import-schedule', { method: 'POST', body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'No se pudo importar el PDF.');
-      setImportPreview(data as ParsedSchedule);
-      setFormState((f) => ({ ...f, name: f.name || (data as ParsedSchedule).projectName }));
+      // Parse in the browser — no upload, so no serverless size limit.
+      const { parseScheduleFile } = await import('@/lib/import/parseScheduleClient');
+      const data = await parseScheduleFile(file, code);
+      if (!data.taskCount) throw new Error(`No se encontraron tareas de "${code}" en el PDF.`);
+      setImportPreview(data);
+      setFormState((f) => ({ ...f, name: f.name || data.projectName }));
     } catch (e) {
-      setImportError((e as Error).message);
+      setImportError((e as Error).message || 'No se pudo leer el PDF.');
     } finally {
       setImporting(false);
     }
