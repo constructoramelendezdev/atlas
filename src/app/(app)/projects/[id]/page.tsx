@@ -8,19 +8,21 @@ import { fmtShort, mfloat, monthCols as buildMonthCols } from '@/lib/data/dates'
 import type { WorkDep, WorkItem } from '@/lib/data/types';
 import { computeRules, reschedulePatches, STATUS_COLOR, STATUS_ES, type TaskStatus } from '@/lib/pm/rules';
 
-function countLeaves(nodes: WorkItem[]): { total: number; done: number; ms: number } {
-  let total = 0, done = 0, ms = 0;
+function countLeaves(nodes: WorkItem[]): { total: number; done: number; ms: number; msDone: number } {
+  let total = 0, done = 0, ms = 0, msDone = 0;
   const walk = (arr: WorkItem[]) =>
     arr.forEach((n) => {
       if (n.children.length) walk(n.children);
-      else if (n.isMilestone) ms++;
-      else {
+      else if (n.isMilestone) {
+        ms++;
+        if (n.progress >= 100) msDone++;
+      } else {
         total++;
         if (n.progress >= 100) done++;
       }
     });
   walk(nodes);
-  return { total, done, ms };
+  return { total, done, ms, msDone };
 }
 
 interface EditorState {
@@ -50,6 +52,7 @@ export default function ProjectDetail() {
   const [asgHours, setAsgHours] = useState('8');
   const [asgPhase, setAsgPhase] = useState('');
   const [statusFilter, setStatusFilter] = useState<TaskStatus | 'all'>('all');
+  const [detail, setDetail] = useState<Record<string, boolean>>({});
 
   const rules = useMemo<ReturnType<typeof computeRules>>(() => (proj ? computeRules(proj.tree, TODAY) : new Map()), [proj]);
   const pendingReschedule = useMemo(() => (proj ? reschedulePatches(proj.tree, TODAY).length : 0), [proj]);
@@ -120,6 +123,17 @@ export default function ProjectDetail() {
     ({ width: 26, height: 26, border: `1px solid ${bg}`, borderRadius: 7, background: '#fff', color: col, cursor: 'pointer', fontSize: 11, flex: '0 0 26px' });
 
   const staffById = (sid: string) => store.staff.find((s) => s.id === sid);
+
+  // milestone leaves under a top-level phase (for the timeline diamonds)
+  const milestonesOfPhase = (phaseName: string): WorkItem[] => {
+    if (!proj) return [];
+    const root = proj.tree.find((n) => n.title === phaseName);
+    if (!root) return [];
+    const out: WorkItem[] = [];
+    const walk = (a: WorkItem[]) => a.forEach((x) => { if (!x.children.length && x.isMilestone && x.end) out.push(x); walk(x.children); });
+    walk(root.children);
+    return out;
+  };
   const projAssignments = store.assignments.filter((a) => a.projectId === proj.id);
   const phaseOptions = proj.tree.filter((n) => n.children.length || n.level === 'phase');
 
@@ -160,16 +174,6 @@ export default function ProjectDetail() {
     );
   };
 
-  const depsChip = (n: WorkItem) => {
-    if (!n.deps || !n.deps.length) return null;
-    const preds = n.deps.map((d) => byId.get(d.id)?.title).filter(Boolean);
-    return (
-      <span title={`Depende de: ${preds.join(', ')}`} style={{ fontSize: 9.5, fontWeight: 700, color: '#4F2A99', background: '#E8DEFA', borderRadius: 5, padding: '2px 6px', flex: '0 0 auto', cursor: 'default' }}>
-        🔗 {n.deps.length}
-      </span>
-    );
-  };
-
   const renderNode = (n: WorkItem, depth: number): React.ReactNode => {
     if (!matchesFilter(n)) return null;
     const hasKids = n.children.length > 0;
@@ -202,27 +206,68 @@ export default function ProjectDetail() {
       );
     }
     return (
-      <div key={n.id} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: `9px 18px 9px ${30 + depth * 20}px`, borderBottom: '1px solid #F4F2ED' }}>
-        {n.isMilestone ? (
-          <span title="Hito" style={{ width: 14, height: 14, background: cc.base, transform: 'rotate(45deg)', borderRadius: 2, flex: '0 0 14px' }} />
-        ) : (
-          <button onClick={() => toggleWorkItem(proj.id, n.id)} title={n.progress >= 100 ? 'Marcar pendiente' : 'Marcar completado'}
-            style={{ width: 18, height: 18, borderRadius: 6, border: `1.5px solid ${n.progress >= 100 ? cc.base : '#D8D5CF'}`, background: n.progress >= 100 ? cc.base : '#fff', color: '#fff', fontSize: 11, fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 18px' }}>
-            {n.progress >= 100 ? '✓' : ''}
-          </button>
-        )}
-        <span style={{ fontSize: 12.5, fontWeight: 500, flex: 1, minWidth: 0, ...(n.progress >= 100 && !n.isMilestone ? { color: '#a8a39c', textDecoration: 'line-through' } : { color: '#1A1A1A' }) }}>
-          {n.title}
-        </span>
-        {statusBadge(n)}
-        {depsChip(n)}
-        {dateChip(n)}
-        {n.responsible && <span style={{ fontSize: 9.5, fontWeight: 700, color: cc.deep, background: cc.soft, borderRadius: 5, padding: '2px 6px' }}>{n.responsible.split(/[,\s]+/)[0]}</span>}
-        <button onClick={() => openEdit(n)} title="Editar" style={iconBtn('#E2E0DB', '#6b6760')}>✎</button>
-        <button onClick={() => deleteWorkItem(proj.id, n.id)} title="Eliminar" style={iconBtn('#EFE3E3', '#C0392B')}>✕</button>
-      </div>
+      renderLeaf(n, depth)
     );
   };
+
+  // Minimal leaf row: check/diamond + title + status dot + end date + ⓘ details.
+  function renderLeaf(n: WorkItem, depth: number) {
+    if (!proj) return null; // narrowing doesn't reach closures
+    const c = rules.get(n.id);
+    const done = n.progress >= 100;
+    const overdue = c?.status === 'overdue';
+    const showDetail = !!detail[n.id];
+    const preds = (n.deps || []).map((d) => byId.get(d.id)).filter((p): p is WorkItem => !!p);
+    return (
+      <div key={n.id}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: `8px 18px 8px ${30 + depth * 20}px`, borderBottom: showDetail ? 'none' : '1px solid #F4F2ED' }}>
+          {n.isMilestone ? (
+            <button onClick={() => toggleWorkItem(proj.id, n.id)} title={done ? 'Marcar hito pendiente' : 'Marcar hito cumplido'}
+              style={{ width: 18, height: 18, border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 18px', padding: 0 }}>
+              <span style={{ width: 13, height: 13, background: done ? cc.base : '#fff', border: `2px solid ${done ? cc.base : cc.deep}`, transform: 'rotate(45deg)', borderRadius: 2, display: 'block' }} />
+            </button>
+          ) : (
+            <button onClick={() => toggleWorkItem(proj.id, n.id)} title={done ? 'Marcar pendiente' : 'Marcar completada'}
+              style={{ width: 18, height: 18, borderRadius: 6, border: `1.5px solid ${done ? cc.base : '#D8D5CF'}`, background: done ? cc.base : '#fff', color: '#fff', fontSize: 11, fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 18px' }}>
+              {done ? '✓' : ''}
+            </button>
+          )}
+          <span style={{ fontSize: 12.5, fontWeight: 500, flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', ...(done && !n.isMilestone ? { color: '#a8a39c', textDecoration: 'line-through' } : { color: '#1A1A1A' }) }}>
+            {n.title}
+          </span>
+          {c && <span title={statusReason(n)} style={{ width: 8, height: 8, borderRadius: '50%', background: STATUS_COLOR[c.status][0], flex: '0 0 8px', cursor: 'default' }} />}
+          <span className="mono" style={{ fontSize: 10.5, fontWeight: 600, color: overdue ? '#9A1118' : '#a39e97', flex: '0 0 auto' }}>{n.end ? fmtShort(n.end) : ''}</span>
+          <button onClick={() => setDetail((m) => ({ ...m, [n.id]: !showDetail }))} title="Ver detalles"
+            style={{ width: 24, height: 24, border: `1px solid ${showDetail ? '#1A1A1A' : '#E7E5E0'}`, borderRadius: 7, background: showDetail ? '#1A1A1A' : '#fff', color: showDetail ? '#fff' : '#9a958e', cursor: 'pointer', fontSize: 11, flex: '0 0 24px' }}>ⓘ</button>
+        </div>
+        {showDetail && (
+          <div style={{ margin: `0 18px 8px ${58 + depth * 20}px`, background: '#FAFAF8', border: '1px solid #F0EEE9', borderRadius: 10, padding: '12px 14px', fontSize: 12, display: 'grid', gap: 7 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {statusBadge(n)}
+              <span style={{ color: '#6b6760' }}>{statusReason(n)}</span>
+            </div>
+            <div><span style={{ color: '#9a958e', fontWeight: 700 }}>Fechas: </span><span className="mono">{n.start ? fmtShort(n.start) : '—'} → {n.end ? fmtShort(n.end) : '—'}</span>{durDays(n) !== null && !n.isMilestone && <span style={{ color: '#a39e97' }}> · {durDays(n)} días</span>}{n.isMilestone && <span style={{ color: '#a39e97' }}> · hito</span>}</div>
+            {c && c.delayDays > 0 && (
+              <div><span style={{ color: '#9a958e', fontWeight: 700 }}>Proyectado: </span><span className="mono">{c.projectedStart ? fmtShort(c.projectedStart) : '—'} → {c.projectedEnd ? fmtShort(c.projectedEnd) : '—'}</span><span style={{ color: '#9A1118', fontWeight: 700 }}> · +{c.delayDays}d de retraso</span></div>
+            )}
+            {preds.length > 0 && (
+              <div>
+                <span style={{ color: '#9a958e', fontWeight: 700 }}>Depende de: </span>
+                {preds.map((p, i) => (
+                  <span key={p.id}>{i > 0 && ', '}<span style={{ color: p.progress >= 100 ? '#0A6553' : '#8F2566', fontWeight: 600 }}>{p.progress >= 100 ? '✓ ' : '✗ '}{p.title}</span></span>
+                ))}
+              </div>
+            )}
+            {n.responsible && <div><span style={{ color: '#9a958e', fontWeight: 700 }}>Responsable: </span>{n.responsible}</div>}
+            <div style={{ display: 'flex', gap: 8, marginTop: 3 }}>
+              <button onClick={() => openEdit(n)} style={{ height: 28, padding: '0 12px', border: '1px solid #E2E0DB', borderRadius: 7, background: '#fff', fontSize: 11.5, fontWeight: 600, color: '#1A1A1A', cursor: 'pointer' }}>✎ Editar</button>
+              <button onClick={() => deleteWorkItem(proj.id, n.id)} style={{ height: 28, padding: '0 12px', border: '1px solid #EFE3E3', borderRadius: 7, background: '#fff', fontSize: 11.5, fontWeight: 600, color: '#C0392B', cursor: 'pointer' }}>✕ Eliminar</button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div style={{ padding: '22px 24px 48px' }}>
@@ -262,8 +307,8 @@ export default function ProjectDetail() {
         </div>
         <div style={cardStyle}>
           <div style={{ fontSize: 11, color: '#9a958e', fontWeight: 600, letterSpacing: 0.3 }}>HITOS</div>
-          <div style={{ fontSize: 24, fontWeight: 800, marginTop: 5 }} className="mono">{stats.ms}</div>
-          <div style={{ fontSize: 11, color: '#a39e97' }}>en el cronograma</div>
+          <div style={{ fontSize: 24, fontWeight: 800, marginTop: 5 }} className="mono">{stats.msDone}<span style={{ fontSize: 14, color: '#bdb8b1' }}>/{stats.ms}</span></div>
+          <div style={{ fontSize: 11, color: '#a39e97' }}>cumplidos</div>
         </div>
       </div>
 
@@ -290,6 +335,10 @@ export default function ProjectDetail() {
                       <span style={{ fontSize: 11.5, fontWeight: 600, color: '#fff', whiteSpace: 'nowrap' }}>{ph.name}</span>
                       <span style={{ position: 'absolute', left: 0, bottom: 0, height: 3, width: `${ph.progress}%`, background: cc.deep }} />
                     </div>
+                    {milestonesOfPhase(ph.name || '').map((m) => (
+                      <div key={m.id} title={`◆ ${m.title} · ${m.end ? fmtShort(m.end) : ''}${m.progress >= 100 ? ' · cumplido ✓' : ' · pendiente'}`}
+                        style={{ position: 'absolute', left: (mfloat(m.end!) - dBase) * MW - 6, top: 11, width: 12, height: 12, background: m.progress >= 100 ? cc.deep : '#fff', border: `2px solid ${cc.deep}`, transform: 'rotate(45deg)', borderRadius: 2, zIndex: 3, cursor: 'default' }} />
+                    ))}
                   </div>
                 );
               })}

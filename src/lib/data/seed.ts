@@ -238,5 +238,30 @@ export function buildStore(
 }
 
 export function buildSeedStore(): Store {
-  return buildStore(PROJ_SEED, STAFF_SEED);
+  const s = buildStore(PROJ_SEED, STAFF_SEED);
+  // Small demo schedule on the first project so tree features (tasks, deps,
+  // milestones) are visible when running without a backend.
+  const p = s.projects[0];
+  if (p) {
+    const mk = (
+      id: string,
+      level: 'phase' | 'task',
+      title: string,
+      start: string,
+      end: string,
+      opts: { parentId?: string; progress?: number; ms?: boolean; deps?: { id: string; type: 'FS'; lag: number }[] } = {},
+    ) => ({
+      id, projectId: p.id, parentId: opts.parentId || null, level, title, start, end,
+      progress: opts.progress || 0, isMilestone: !!opts.ms, assignee: null,
+      responsible: 'GDIS', deps: opts.deps || [], sort: 0, children: [] as never[],
+    });
+    const phase = mk('wf1', 'phase', 'FASE DEMO', '2026-06-01', '2026-08-31');
+    const t1 = mk('wt1', 'task', 'Tarea A (completada)', '2026-06-01', '2026-06-15', { parentId: 'wf1', progress: 100 });
+    const t2 = mk('wt2', 'task', 'Tarea B (depende de A)', '2026-06-16', '2026-07-15', { parentId: 'wf1', deps: [{ id: 'wt1', type: 'FS', lag: 0 }] });
+    const m1 = mk('wm1', 'task', 'Hito demo', '2026-07-20', '2026-07-20', { parentId: 'wf1', ms: true });
+    (phase.children as unknown[]).push(t1, t2, m1);
+    p.tree = [phase as unknown as Store['projects'][0]['tree'][0]];
+    p.phases = [{ key: 'FASE D', name: 'FASE DEMO', start: phase.start, end: phase.end, sAbs: mfloat(phase.start), eAbs: mfloat(phase.end), progress: 33 }];
+  }
+  return s;
 }
