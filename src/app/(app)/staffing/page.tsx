@@ -83,23 +83,54 @@ export default function Staffing() {
     return pct;
   };
 
+  // Actual working span of a project from its real task dates (ignores the
+  // stale projects.start_date column, which can lag behind manual task edits).
+  const projectSpan = (p: (typeof store.projects)[number]): [string, string] | null => {
+    let s = '';
+    let e = '';
+    // leaf tasks only — container (phase) nodes keep stale import dates after edits
+    const walk = (arr: WorkItem[]) => arr.forEach((n) => {
+      if (n.children.length) { walk(n.children); return; }
+      if (n.start && (!s || n.start < s)) s = n.start;
+      if (n.end && (!e || n.end > e)) e = n.end;
+    });
+    walk(p.tree);
+    if (!s || !e) { s = p.start || ''; e = p.end || ''; }
+    return s && e ? [s, e] : null;
+  };
+
   const spanOf = (a: { projectId: string; workItemId: string | null }): [string, string] | null => {
     const p = projById.get(a.projectId);
     if (!p) return null;
     const item = a.workItemId ? findItem(p.tree, a.workItemId) : null;
-    const s = item?.start || p.start;
-    const e = item?.end || p.end;
-    return s && e ? [s, e] : null;
+    if (item) return item.start && item.end ? [item.start, item.end] : null;
+    return projectSpan(p); // whole-project assignment spans the real task range
   };
 
   const [startISO, endISO] = useMemo(() => {
-    const starts = store.projects.map((p) => p.start).filter(Boolean).sort();
-    const ends = store.projects.map((p) => p.end).filter(Boolean).sort();
+    const spans = store.projects.map(projectSpan).filter((x): x is [string, string] => !!x);
+    const starts = spans.map((x) => x[0]).sort();
+    const ends = spans.map((x) => x[1]).sort();
     const today = new Date().toISOString().slice(0, 10);
     return [starts[0] || today, ends[ends.length - 1] || today];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store.projects]);
 
-  const buckets = useMemo(() => makeBuckets(startISO, endISO, gran), [startISO, endISO, gran]);
+  const fullBuckets = useMemo(() => makeBuckets(startISO, endISO, gran), [startISO, endISO, gran]);
+  // Trim leading/trailing buckets that no assignment overlaps, so the grid only
+  // covers periods with actual scheduled work.
+  const buckets = useMemo(() => {
+    if (!fullBuckets.length || !store.assignments.length) return fullBuckets;
+    const spans = store.assignments.map(spanOf).filter((x): x is [string, string] => !!x);
+    if (!spans.length) return fullBuckets;
+    const worked = (b: Bucket) => spans.some((sp) => sp[0] <= b.e && sp[1] >= b.s);
+    let lo = 0;
+    let hi = fullBuckets.length - 1;
+    while (lo < hi && !worked(fullBuckets[lo])) lo++;
+    while (hi > lo && !worked(fullBuckets[hi])) hi--;
+    return fullBuckets.slice(lo, hi + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fullBuckets, store.assignments, store.projects]);
   const BW = gran === 'week' ? 78 : gran === 'year' ? 90 : 84;
 
   const utilOf = (staffId: string, capacity: number, b: Bucket): { pct: number; hours: number } => {
