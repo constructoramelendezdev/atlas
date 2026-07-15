@@ -51,7 +51,8 @@ export default function ProjectDetail() {
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [asgStaff, setAsgStaff] = useState('');
   const [asgHours, setAsgHours] = useState('8');
-  const [asgPhase, setAsgPhase] = useState('');
+  const [asgPhases, setAsgPhases] = useState<string[]>([]); // empty = whole project
+  const [asgOpen, setAsgOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<TaskStatus | 'all'>('all');
   const [detail, setDetail] = useState<Record<string, boolean>>({});
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -168,7 +169,14 @@ export default function ProjectDetail() {
     return out;
   };
   const projAssignments = store.assignments.filter((a) => a.projectId === proj.id);
-  const phaseOptions = proj.tree.filter((n) => n.children.length || n.level === 'phase');
+  // phases + subphases a person can be assigned to (multi-select)
+  const assignChoices: { n: WorkItem; depth: number }[] = [];
+  proj.tree.forEach((ph) => {
+    if (!ph.children.length && ph.level !== 'phase') return;
+    assignChoices.push({ n: ph, depth: 0 });
+    ph.children.filter((c) => c.children.length).forEach((sub) => assignChoices.push({ n: sub, depth: 1 }));
+  });
+  const titleOfChoice = (wid: string) => assignChoices.find((c) => c.n.id === wid)?.n.title || '';
 
   const durDays = (n: WorkItem) => (n.start && n.end ? Math.max(0, Math.round((Date.parse(n.end) - Date.parse(n.start)) / 86400000)) : null);
   const dateChip = (n: WorkItem, big = false) => {
@@ -431,15 +439,54 @@ export default function ProjectDetail() {
             <option value="">Elegir persona…</option>
             {store.staff.map((s) => (<option key={s.id} value={s.id}>{s.name} · {s.role}</option>))}
           </select>
-          <select value={asgPhase} onChange={(e) => setAsgPhase(e.target.value)} style={{ width: '100%', height: 36, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 10px', fontSize: 13, background: '#fff' }}>
-            <option value="">Proyecto completo</option>
-            {phaseOptions.map((n) => (<option key={n.id} value={n.id}>{n.title}</option>))}
-          </select>
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={() => setAsgOpen((o) => !o)}
+              style={{ width: '100%', height: 36, border: `1px solid ${asgOpen ? '#1A1A1A' : '#E2E0DB'}`, borderRadius: 8, padding: '0 10px', fontSize: 13, background: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left' }}
+            >
+              <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {asgPhases.length === 0 ? 'Proyecto completo' : asgPhases.length === 1 ? titleOfChoice(asgPhases[0]) : `${asgPhases.length} fases seleccionadas`}
+              </span>
+              <span style={{ color: '#a39e97', fontSize: 10 }}>▾</span>
+            </button>
+            {asgOpen && (
+              <>
+                <div onClick={() => setAsgOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 40 }} />
+                <div style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 41, background: '#fff', border: '1px solid #E7E5E0', borderRadius: 10, boxShadow: '0 14px 40px rgba(20,18,16,.16)', padding: 6, maxHeight: 260, overflowY: 'auto' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', fontSize: 12.5, cursor: 'pointer', fontWeight: 600 }}>
+                    <input type="checkbox" checked={!asgPhases.length} onChange={() => setAsgPhases([])} /> Proyecto completo
+                  </label>
+                  <div style={{ height: 1, background: '#F0EEE9', margin: '2px 0' }} />
+                  {assignChoices.map(({ n, depth }) => (
+                    <label key={n.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: `5px 8px 5px ${8 + depth * 16}px`, fontSize: 12.5, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={asgPhases.includes(n.id)}
+                        onChange={(e) => setAsgPhases((prev) => (e.target.checked ? [...prev, n.id] : prev.filter((x) => x !== n.id)))}
+                      />
+                      <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: depth === 0 ? 600 : 400 }}>{n.title}</span>
+                    </label>
+                  ))}
+                  {!assignChoices.length && <div style={{ fontSize: 11.5, color: '#a39e97', padding: 8 }}>Sin fases; se asignará al proyecto completo.</div>}
+                </div>
+              </>
+            )}
+          </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <input value={asgHours} onChange={(e) => setAsgHours(e.target.value)} type="number" className="mono" style={{ width: 64, height: 36, border: '1px solid #E2E0DB', borderRadius: 8, textAlign: 'center', fontSize: 13 }} />
-            <span style={{ fontSize: 12, color: '#a39e97' }}>h/sem</span>
+            <span style={{ fontSize: 12, color: '#a39e97' }}>h/sem{asgPhases.length > 1 ? ' · por fase' : ''}</span>
             <button
-              onClick={() => { if (asgStaff) { addAssignment(proj.id, asgStaff, Number(asgHours) || 0, asgPhase || null); setAsgStaff(''); setAsgPhase(''); } }}
+              onClick={() => {
+                if (!asgStaff) return;
+                const hrs = Number(asgHours) || 0;
+                const exists = (wid: string | null) => store.assignments.some((a) => a.projectId === proj.id && a.staffId === asgStaff && a.workItemId === wid);
+                if (!asgPhases.length) {
+                  if (!exists(null)) addAssignment(proj.id, asgStaff, hrs, null);
+                } else asgPhases.forEach((wid) => { if (!exists(wid)) addAssignment(proj.id, asgStaff, hrs, wid); });
+                setAsgStaff('');
+                setAsgPhases([]);
+                setAsgOpen(false);
+              }}
               style={{ marginLeft: 'auto', height: 36, padding: '0 16px', border: 'none', borderRadius: 8, background: ACCENT, color: '#fff', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
             >
               Asignar
@@ -512,18 +559,33 @@ export default function ProjectDetail() {
               )}
               {editor.mode === 'edit' && (
                 <div>
-                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Predecesoras (deben terminar antes)</label>
+                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 4 }}>Predecesoras (deben terminar antes)</label>
+                  <div style={{ fontSize: 10.5, color: '#a39e97', marginBottom: 6 }}>
+                    La casilla marca la dependencia · <span style={{ color: '#0A6553', fontWeight: 700 }}>✓ verde</span> = esa tarea ya está completada
+                  </div>
                   <div style={{ maxHeight: 200, overflow: 'auto', border: '1px solid #EDEBE6', borderRadius: 8, padding: 6 }}>
-                    {allLeaves.filter((t) => t.id !== editor.itemId).map((t) => {
-                      const on = editor.deps.includes(t.id);
-                      return (
-                        <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 4px', fontSize: 12, cursor: 'pointer' }}>
-                          <input type="checkbox" checked={on} onChange={(e) => setEditor({ ...editor, deps: e.target.checked ? [...editor.deps, t.id] : editor.deps.filter((x) => x !== t.id) })} />
-                          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>{t.title}</span>
-                          {t.end && <span className="mono" style={{ fontSize: 10.5, color: '#a39e97', flex: '0 0 auto' }}>{fmtShort(t.end)}</span>}
-                        </label>
-                      );
-                    })}
+                    {allLeaves
+                      .filter((t) => t.id !== editor.itemId)
+                      .slice()
+                      .sort((a, b) => Number(editor.deps.includes(b.id)) - Number(editor.deps.includes(a.id)))
+                      .map((t) => {
+                        const on = editor.deps.includes(t.id);
+                        const done = t.progress >= 100;
+                        const st = rules.get(t.id)?.status;
+                        return (
+                          <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 4px', fontSize: 12, cursor: 'pointer', background: on ? '#FAF7F2' : 'transparent', borderRadius: 6 }}>
+                            <input type="checkbox" checked={on} onChange={(e) => setEditor({ ...editor, deps: e.target.checked ? [...editor.deps, t.id] : editor.deps.filter((x) => x !== t.id) })} />
+                            <span
+                              title={done ? 'Ya completada' : st ? STATUS_ES[st] : ''}
+                              style={{ width: 13, textAlign: 'center', flex: '0 0 13px', fontWeight: 800, fontSize: 11, color: done ? '#0A6553' : st ? STATUS_COLOR[st][0] : '#c4bfb8', lineHeight: 1 }}
+                            >
+                              {done ? '✓' : '●'}
+                            </span>
+                            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1, color: done ? '#8d8983' : '#1A1A1A' }}>{t.title}</span>
+                            {t.end && <span className="mono" style={{ fontSize: 10.5, color: '#a39e97', flex: '0 0 auto' }}>{fmtShort(t.end)}</span>}
+                          </label>
+                        );
+                      })}
                     {allLeaves.filter((t) => t.id !== editor.itemId).length === 0 && <div style={{ fontSize: 11.5, color: '#a39e97', padding: 4 }}>No hay otras tareas.</div>}
                   </div>
                 </div>
