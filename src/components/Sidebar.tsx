@@ -13,6 +13,8 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { key: 'projects', href: '/', label: 'Proyectos', tip: 'Ver todos los proyectos' },
+  { key: 'today', href: '/today', label: 'Mi día', tip: 'Mis tareas por urgencia' },
+  { key: 'digest', href: '/digest', label: 'Resumen', tip: 'Resumen semanal por proyecto' },
   { key: 'staffing', href: '/staffing', label: 'Capacidad', tip: 'Capacidad y asignación del equipo' },
   { key: 'team', href: '/team', label: 'Equipo', tip: 'Directorio de personal' },
   { key: 'config', href: '/settings', label: 'Ajustes', tip: 'Configuración: fases, plantillas y personal' },
@@ -35,6 +37,22 @@ function icon(key: string, active: boolean) {
           {[[1, 1], [10, 1], [1, 10], [10, 10]].map((c, i) => (
             <rect key={i} x={c[0]} y={c[1]} width={7} height={7} rx={1.5} fill={col} />
           ))}
+        </svg>
+      );
+    case 'today':
+      return (
+        <svg width={18} height={18} viewBox="0 0 18 18">
+          <circle cx={9} cy={9} r={7} fill="none" stroke={col} strokeWidth={2} />
+          <path d="M5.8 9.2l2.2 2.2 4.2-4.6" fill="none" stroke={col} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'digest':
+      return (
+        <svg width={18} height={18} viewBox="0 0 18 18">
+          <rect x={2.5} y={1.5} width={13} height={15} rx={2.5} fill="none" stroke={col} strokeWidth={2} />
+          <line x1={5.7} y1={6} x2={12.3} y2={6} stroke={col} strokeWidth={1.8} strokeLinecap="round" />
+          <line x1={5.7} y1={9} x2={12.3} y2={9} stroke={col} strokeWidth={1.8} strokeLinecap="round" />
+          <line x1={5.7} y1={12} x2={9.8} y2={12} stroke={col} strokeWidth={1.8} strokeLinecap="round" />
         </svg>
       );
     case 'team':
@@ -64,13 +82,17 @@ export default function Sidebar() {
   const activeKey =
     pathname === '/' || pathname.startsWith('/projects')
       ? 'projects'
-      : pathname.startsWith('/staffing')
-        ? 'staffing'
-        : pathname.startsWith('/team')
-          ? 'team'
-          : pathname.startsWith('/settings')
-            ? 'config'
-            : '';
+      : pathname.startsWith('/today')
+        ? 'today'
+        : pathname.startsWith('/digest')
+          ? 'digest'
+          : pathname.startsWith('/staffing')
+            ? 'staffing'
+            : pathname.startsWith('/team')
+              ? 'team'
+              : pathname.startsWith('/settings')
+                ? 'config'
+                : '';
 
   const connDot = source === 'supabase' ? '#1E9E6A' : '#b3aea7';
 

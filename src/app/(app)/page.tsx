@@ -13,7 +13,7 @@ import {
   colf,
   type Status,
 } from '@/lib/design/tokens';
-import { mfloat, monthCols as buildMonthCols } from '@/lib/data/dates';
+import { fmtShort, mfloat, monthCols as buildMonthCols } from '@/lib/data/dates';
 import { newActionBtn } from '@/components/ui';
 
 type Filter = 'all' | 'active' | 'paused' | 'completed';
@@ -179,8 +179,13 @@ export default function ProjectsOverview() {
             {filtered.map((p) => {
               const cc = colf(p.color);
               const stc = STATUS_PILL[p.status as Status];
+              // lane packing: phases share a row only when they DON'T overlap;
+              // overlapping phases stack so each keeps a readable start/end.
+              const laneEnds: number[] = [];
               const bars = p.phases
                 .filter((ph) => ph.eAbs > ovStart)
+                .slice()
+                .sort((a, b) => a.sAbs - b.sAbs)
                 .map((ph) => {
                   let left = (ph.sAbs - ovStart) * MW;
                   let w = Math.max(20, (ph.eAbs - ph.sAbs) * MW);
@@ -188,9 +193,16 @@ export default function ProjectsOverview() {
                     w += left;
                     left = 0;
                   }
-                  const showLabel = w > 78;
-                  return { ph, left, w, showLabel };
+                  let lane = laneEnds.findIndex((e) => e <= ph.sAbs + 0.02);
+                  if (lane < 0) {
+                    lane = laneEnds.length;
+                    laneEnds.push(ph.eAbs);
+                  } else laneEnds[lane] = ph.eAbs;
+                  const current = ph.sAbs <= todayAbs && todayAbs <= ph.eAbs;
+                  return { ph, left, w, showLabel: w > 78, lane, current };
                 });
+              const laneCount = Math.max(1, laneEnds.length);
+              const rowH = laneCount === 1 ? 52 : 11 + laneCount * 36 + 6;
               const milestones = store.milestones
                 .filter((m) => m.pid === p.id && mfloat(m.due) >= ovStart)
                 .map((m) => ({ m, x: (mfloat(m.due) - ovStart) * MW }));
@@ -209,7 +221,7 @@ export default function ProjectsOverview() {
                       alignItems: 'center',
                       gap: 10,
                       padding: '0 14px',
-                      height: 52,
+                      height: rowH,
                     }}
                   >
                     <span style={{ width: 4, height: 34, borderRadius: 3, background: cc.base, flex: '0 0 4px' }} />
@@ -234,7 +246,7 @@ export default function ProjectsOverview() {
                       <div style={{ fontSize: 9, color: '#b3aea7', fontWeight: 600, letterSpacing: 0.3 }}>AVANCE</div>
                     </div>
                   </div>
-                  <div style={{ position: 'relative', width: timelineW, height: 52, flex: `0 0 ${timelineW}px` }}>
+                  <div style={{ position: 'relative', width: timelineW, height: rowH, flex: `0 0 ${timelineW}px` }}>
                     {monthCols.map((g, i) => (
                       <div key={i} style={g.gridStyle} />
                     ))}
@@ -242,11 +254,11 @@ export default function ProjectsOverview() {
                     {bars.map((b, i) => (
                       <div
                         key={i}
-                        title={`${b.ph.key} · ${b.ph.progress}%`}
+                        title={`${b.ph.name || b.ph.key} · ${fmtShort(b.ph.start)} → ${fmtShort(b.ph.end)} · ${b.ph.progress}%${b.current ? ' · en curso' : ''}`}
                         style={{
                           position: 'absolute',
                           left: b.left,
-                          top: 11,
+                          top: 11 + b.lane * 36,
                           width: b.w,
                           height: 30,
                           background: cc.base,
@@ -256,7 +268,7 @@ export default function ProjectsOverview() {
                           gap: 5,
                           padding: '0 9px',
                           overflow: 'hidden',
-                          boxShadow: '0 1px 2px rgba(0,0,0,.12)',
+                          boxShadow: b.current ? `0 0 0 2px ${cc.deep}, 0 1px 2px rgba(0,0,0,.12)` : '0 1px 2px rgba(0,0,0,.12)',
                         }}
                       >
                         <span style={{ fontSize: 8.5, fontWeight: 800, background: 'rgba(255,255,255,.28)', color: '#fff', borderRadius: 5, padding: '2px 4px', letterSpacing: 0.2, flex: '0 0 auto' }}>

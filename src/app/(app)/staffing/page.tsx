@@ -5,6 +5,7 @@ import { useStore } from '@/state/store';
 import { ACCENT, MN, colf } from '@/lib/design/tokens';
 import { heat } from '@/lib/data/dates';
 import type { WorkItem } from '@/lib/data/types';
+import DatePicker from '@/components/DatePicker';
 
 type Gran = 'week' | 'month' | 'quarter' | 'semester' | 'year';
 const GRANS: { k: Gran; label: string }[] = [
@@ -259,9 +260,13 @@ export default function Staffing() {
                       <div style={{ padding: '10px 16px 12px 40px', display: 'flex', flexDirection: 'column', gap: 8 }}>
                         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                           <span style={{ fontSize: 11, color: '#9a958e', fontWeight: 600 }}>Agregar overhead:</span>
-                          <input type="date" value={draftOf(s.id).start} onChange={(e) => setDraft(s.id, { start: e.target.value })} style={ohInp} />
+                          <div style={{ width: 150 }}>
+                            <DatePicker value={draftOf(s.id).start} onChange={(v) => setDraft(s.id, { start: v, ...(draftOf(s.id).end && v && draftOf(s.id).end < v ? { end: '' } : {}) })} placeholder="Inicio" />
+                          </div>
                           <span style={{ fontSize: 11, color: '#a39e97' }}>→</span>
-                          <input type="date" value={draftOf(s.id).end} onChange={(e) => setDraft(s.id, { end: e.target.value })} style={ohInp} />
+                          <div style={{ width: 150 }}>
+                            <DatePicker value={draftOf(s.id).end} min={draftOf(s.id).start || undefined} onChange={(v) => setDraft(s.id, { end: v })} placeholder="Fin" />
+                          </div>
                           <input type="number" placeholder="%" value={draftOf(s.id).pct} onChange={(e) => setDraft(s.id, { pct: e.target.value })} className="mono" style={{ ...ohInp, width: 56, textAlign: 'center' }} />
                           <input placeholder="Motivo (evento, planeación…)" value={draftOf(s.id).note} onChange={(e) => setDraft(s.id, { note: e.target.value })} style={{ ...ohInp, width: 220 }} />
                           <button onClick={() => { const d = draftOf(s.id); addOverhead(s.id, d.start, d.end, Number(d.pct) || 0, d.note); setOhDraft((m) => ({ ...m, [s.id]: { start: '', end: '', pct: '', note: '' } })); }}

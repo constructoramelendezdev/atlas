@@ -318,7 +318,7 @@ export default function Settings() {
               <button onClick={() => openEditStaff(s.id)} title="Editar información" style={{ ...applyBtn, marginLeft: 'auto' }}>
                 Editar
               </button>
-              <button onClick={() => { if (confirm(`¿Eliminar a ${s.name}?`)) deleteStaff(s.id); }} title="Eliminar personal"
+              <button onClick={() => deleteStaff(s.id)} title="Eliminar personal"
                 style={{ ...applyBtn, color: '#C0392B', borderColor: '#EFE3E3' }}>
                 Eliminar
               </button>

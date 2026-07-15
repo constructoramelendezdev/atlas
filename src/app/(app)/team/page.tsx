@@ -43,7 +43,7 @@ export default function Team() {
                     ⚙
                   </button>
                   <button
-                    onClick={() => { if (confirm(`¿Eliminar a ${p.name}?`)) deleteStaff(p.id); }}
+                    onClick={() => deleteStaff(p.id)}
                     title="Eliminar personal"
                     style={{ width: 30, height: 30, border: '1px solid #EFE3E3', borderRadius: 8, background: '#fff', cursor: 'pointer', fontSize: 12, color: '#C0392B' }}
                   >

@@ -29,6 +29,12 @@ export default function Topbar() {
   } else if (pathname.startsWith('/settings')) {
     title = 'Ajustes';
     subtitle = 'Fases, plantillas y personal';
+  } else if (pathname.startsWith('/today')) {
+    title = 'Mi día';
+    subtitle = 'Tus tareas en todos los proyectos, por urgencia';
+  } else if (pathname.startsWith('/digest')) {
+    title = 'Resumen semanal';
+    subtitle = 'Qué se atrasó, qué se desbloqueó y qué vence';
   } else {
     title = 'Proyectos';
     subtitle = `${store.projects.length} proyectos · ${activeCount} activos`;

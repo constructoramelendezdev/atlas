@@ -1,12 +1,13 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useStore } from '@/state/store';
 import { ACCENT, MW, TODAY, colf } from '@/lib/design/tokens';
 import { fmtShort, mfloat, monthCols as buildMonthCols } from '@/lib/data/dates';
 import type { WorkDep, WorkItem } from '@/lib/data/types';
 import { computeRules, reschedulePatches, STATUS_COLOR, STATUS_ES, type TaskStatus } from '@/lib/pm/rules';
+import DatePicker from '@/components/DatePicker';
 
 function countLeaves(nodes: WorkItem[]): { total: number; done: number; ms: number; msDone: number } {
   let total = 0, done = 0, ms = 0, msDone = 0;
@@ -54,28 +55,39 @@ export default function ProjectDetail() {
   const [statusFilter, setStatusFilter] = useState<TaskStatus | 'all'>('all');
   const [detail, setDetail] = useState<Record<string, boolean>>({});
   const [focusId, setFocusId] = useState<string | null>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
 
-  const rules = useMemo<ReturnType<typeof computeRules>>(() => (proj ? computeRules(proj.tree, TODAY) : new Map()), [proj]);
-  const pendingReschedule = useMemo(() => (proj ? reschedulePatches(proj.tree, TODAY).length : 0), [proj]);
-  // NOTE: all hooks must run before the early return below (deleting a project
-  // makes `proj` undefined mid-render), so these are hoisted + null-safe.
-  const byId = useMemo(() => {
+  // auto-scroll the phase strip so "today" sits in view (hook must run before
+  // the early return below)
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el || !proj || !proj.phases.length) return;
+    const base = Math.floor(Math.min(...proj.phases.map((x) => x.sAbs)));
+    const x = (mfloat(TODAY) - base) * MW;
+    el.scrollLeft = Math.max(0, x - el.clientWidth * 0.35);
+  }, [id, proj]);
+
+  // Computed fresh each render — the store mutates in place (same object refs),
+  // so memoizing on `proj` would go stale after edits. Trees are small.
+  const rules: ReturnType<typeof computeRules> = proj ? computeRules(proj.tree, TODAY) : new Map();
+  const pendingReschedule = proj ? reschedulePatches(proj.tree, TODAY).length : 0;
+  const byId = (() => {
     const m = new Map<string, WorkItem>();
     const w = (a: WorkItem[]) => a.forEach((n) => { m.set(n.id, n); w(n.children); });
     if (proj) w(proj.tree);
     return m;
-  }, [proj]);
-  const allLeaves = useMemo(() => {
+  })();
+  const allLeaves = (() => {
     const out: WorkItem[] = [];
     const walk = (arr: WorkItem[]) => arr.forEach((n) => (n.children.length ? walk(n.children) : out.push(n)));
     if (proj) walk(proj.tree);
     return out;
-  }, [proj]);
-  const statusCounts = useMemo(() => {
+  })();
+  const statusCounts = (() => {
     const c: Record<string, number> = {};
     allLeaves.forEach((n) => { const s = rules.get(n.id)?.status; if (s) c[s] = (c[s] || 0) + 1; });
     return c;
-  }, [allLeaves, rules]);
+  })();
 
   if (!proj) return <div style={{ padding: 40, color: '#a39e97' }}>Proyecto no encontrado.</div>;
 
@@ -105,11 +117,14 @@ export default function ProjectDetail() {
     setEditor({ mode: 'add', parentId: null, level: 'phase', title: '', start: '', end: '', isMilestone: false, deps: [] });
   const saveEditor = () => {
     if (!editor || !editor.title.trim()) return;
+    // a milestone has exactly one date
+    const start = editor.isMilestone ? editor.start || editor.end : editor.start;
+    const end = editor.isMilestone ? editor.start || editor.end : editor.end;
     if (editor.mode === 'edit' && editor.itemId) {
-      updateWorkItem(proj.id, editor.itemId, { title: editor.title, start: editor.start || null, end: editor.end || null, isMilestone: editor.isMilestone });
+      updateWorkItem(proj.id, editor.itemId, { title: editor.title, start: start || null, end: end || null, isMilestone: editor.isMilestone });
       const deps: WorkDep[] = editor.deps.map((pid) => ({ id: pid, type: 'FS', lag: 0 }));
       setDeps(proj.id, editor.itemId, deps);
-    } else addWorkItem(proj.id, editor.parentId, editor.level, editor.title, editor.start || null, editor.end || null);
+    } else addWorkItem(proj.id, editor.parentId, editor.level, editor.title, start || null, end || null);
     setEditor(null);
   };
 
@@ -296,8 +311,8 @@ export default function ProjectDetail() {
             style={{ height: 36, padding: '0 14px', border: '1px solid #E2E0DB', borderRadius: 9, background: '#fff', fontSize: 12.5, fontWeight: 600, color: '#1A1A1A', cursor: 'pointer' }}>
             ⚙ Editar proyecto
           </button>
-          <button onClick={() => { if (confirm(`¿Eliminar el proyecto "${proj.name}" y todo su cronograma? Esta acción no se puede deshacer.`)) { deleteProject(proj.id); router.push('/'); } }}
-            title="Eliminar proyecto"
+          <button onClick={() => { deleteProject(proj.id); router.push('/'); }}
+            title="Eliminar proyecto (podrás deshacer)"
             style={{ height: 36, padding: '0 14px', border: '1px solid #EFE3E3', borderRadius: 9, background: '#fff', fontSize: 12.5, fontWeight: 600, color: '#C0392B', cursor: 'pointer' }}>
             🗑 Eliminar
           </button>
@@ -333,7 +348,7 @@ export default function ProjectDetail() {
       {hasTree && (
         <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: '16px 18px', marginBottom: 20 }}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 14 }}>Cronograma de fases</div>
-          <div style={{ overflowX: 'auto' }}>
+          <div ref={stripRef} style={{ overflowX: 'auto' }}>
             <div style={{ position: 'relative', width: dW, minWidth: dW }}>
               <div style={{ display: 'flex', height: 24, marginBottom: 6, position: 'relative' }}>
                 {dCols.map((m, i) => (
@@ -346,12 +361,13 @@ export default function ProjectDetail() {
               {proj.phases.map((ph) => {
                 const left = (ph.sAbs - dBase) * MW;
                 const w = Math.max(40, (ph.eAbs - ph.sAbs) * MW);
+                const current = ph.sAbs <= todayAbs && todayAbs <= ph.eAbs;
                 return (
                   <div key={ph.key + ph.start} style={{ position: 'relative', height: 34, display: 'flex', alignItems: 'center' }}>
                     {dCols.map((g, i) => (<div key={i} style={{ position: 'absolute', left: g.x, top: 0, width: 1, height: '100%', background: g.yr ? '#E7E5E0' : '#F4F2ED' }} />))}
-                    <div title={`${ph.name} · ${fmtShort(ph.start)} → ${fmtShort(ph.end)} · ${ph.progress}% — clic para ver sus tareas`}
+                    <div title={`${ph.name} · ${fmtShort(ph.start)} → ${fmtShort(ph.end)} · ${ph.progress}%${current ? ' · en curso' : ''} — clic para ver sus tareas`}
                       onClick={() => { const root = proj.tree.find((x) => x.title === ph.name); if (root) revealItem(root.id); }}
-                      style={{ position: 'absolute', left, width: w, height: 30, background: cc.base, borderRadius: 16, display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px', overflow: 'hidden', cursor: 'pointer' }}>
+                      style={{ position: 'absolute', left, width: w, height: 30, background: cc.base, borderRadius: 16, display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px', overflow: 'hidden', cursor: 'pointer', boxShadow: current ? `0 0 0 2px ${cc.deep}` : 'none' }}>
                       <span style={{ fontSize: 11.5, fontWeight: 600, color: '#fff', whiteSpace: 'nowrap' }}>{ph.name}</span>
                       <span style={{ position: 'absolute', left: 0, bottom: 0, height: 3, width: `${ph.progress}%`, background: cc.deep }} />
                     </div>
@@ -389,8 +405,8 @@ export default function ProjectDetail() {
           </div>
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
             {pendingReschedule > 0 && (
-              <button onClick={() => { if (confirm(`Reprogramar ${pendingReschedule} tarea(s) según sus dependencias y retrasos?`)) applyReschedule(proj.id); }}
-                title="Ajustar fechas de las tareas afectadas por dependencias y retrasos"
+              <button onClick={() => applyReschedule(proj.id)}
+                title="Ajustar fechas de las tareas afectadas por dependencias y retrasos (podrás deshacer)"
                 style={{ height: 32, padding: '0 12px', border: 'none', borderRadius: 8, background: ACCENT, color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
                 ↻ Reprogramar ({pendingReschedule})
               </button>
@@ -461,19 +477,39 @@ export default function ProjectDetail() {
                 <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Título</label>
                 <input value={editor.title} onChange={(e) => setEditor({ ...editor, title: e.target.value })} autoFocus style={{ width: '100%', height: 40, border: '1px solid #E2E0DB', borderRadius: 9, padding: '0 12px', fontSize: 13.5 }} />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Inicio</label>
-                  <input value={editor.start} onChange={(e) => setEditor({ ...editor, start: e.target.value })} type="date" style={{ width: '100%', height: 40, border: '1px solid #E2E0DB', borderRadius: 9, padding: '0 12px', fontSize: 13 }} />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Fin</label>
-                  <input value={editor.end} onChange={(e) => setEditor({ ...editor, end: e.target.value })} type="date" style={{ width: '100%', height: 40, border: '1px solid #E2E0DB', borderRadius: 9, padding: '0 12px', fontSize: 13 }} />
-                </div>
-              </div>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#6b6760', cursor: 'pointer' }}>
-                <input type="checkbox" checked={editor.isMilestone} onChange={(e) => setEditor({ ...editor, isMilestone: e.target.checked })} /> Es un hito (fecha única)
+                <input
+                  type="checkbox"
+                  checked={editor.isMilestone}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    const d = editor.start || editor.end;
+                    setEditor({ ...editor, isMilestone: on, ...(on ? { start: d, end: d } : {}) });
+                  }}
+                />
+                Es un hito (fecha única)
               </label>
+              {editor.isMilestone ? (
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Fecha del hito</label>
+                  <DatePicker value={editor.start || editor.end} onChange={(v) => setEditor({ ...editor, start: v, end: v })} placeholder="Elegir fecha" />
+                </div>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Inicio</label>
+                    <DatePicker
+                      value={editor.start}
+                      onChange={(v) => setEditor({ ...editor, start: v, end: editor.end && v && editor.end < v ? '' : editor.end })}
+                      placeholder="Elegir inicio"
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Fin</label>
+                    <DatePicker value={editor.end} min={editor.start || undefined} onChange={(v) => setEditor({ ...editor, end: v })} placeholder="Elegir fin" />
+                  </div>
+                </div>
+              )}
               {editor.mode === 'edit' && (
                 <div>
                   <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Predecesoras (deben terminar antes)</label>

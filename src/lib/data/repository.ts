@@ -239,6 +239,11 @@ const swallow = () => {};
 export function insertRow(sb: SupabaseClient | null, table: string, row: Record<string, unknown>) {
   if (sb) sb.from(table).insert(row).then(swallow, swallow);
 }
+// Batch insert in one request — rows must be ordered parents-first when the
+// table has a self-referencing FK (work_items.parent_id).
+export function insertRows(sb: SupabaseClient | null, table: string, rows: Record<string, unknown>[]) {
+  if (sb && rows.length) sb.from(table).insert(rows).then(swallow, swallow);
+}
 export function updateRow(
   sb: SupabaseClient | null,
   table: string,

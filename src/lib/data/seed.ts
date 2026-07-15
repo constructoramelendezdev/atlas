@@ -268,6 +268,9 @@ export function buildSeedStore(): Store {
     p.end = p.phases[0].end;
     p.sAbs = p.phases[0].sAbs;
     p.eAbs = p.phases[0].eAbs;
+    // demo assignments so "Mi día" has content without a backend
+    if (s.staff[0]) s.assignments.push({ id: 'as1', projectId: p.id, staffId: s.staff[0].id, workItemId: null, hoursPerWeek: 12 });
+    if (s.staff[1]) s.assignments.push({ id: 'as2', projectId: p.id, staffId: s.staff[1].id, workItemId: 'wf1', hoursPerWeek: 8 });
   }
   return s;
 }

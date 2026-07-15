@@ -4,6 +4,7 @@ import { StoreProvider, useStore } from '@/state/store';
 import Sidebar from '@/components/Sidebar';
 import Topbar from '@/components/Topbar';
 import ModalLayer from '@/components/ModalLayer';
+import ToastLayer from '@/components/ToastLayer';
 import Tooltips from '@/components/Tooltips';
 import { ACCENT } from '@/lib/design/tokens';
 
@@ -34,6 +35,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         <div style={{ flex: 1, overflow: 'auto', position: 'relative' }}>{loading ? <Loader /> : children}</div>
       </div>
       <ModalLayer />
+      <ToastLayer />
     </div>
   );
 }

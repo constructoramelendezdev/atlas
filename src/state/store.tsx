@@ -14,6 +14,7 @@ import { getBrowserSupabase } from '@/lib/supabase/client';
 import {
   deleteRow,
   insertRow,
+  insertRows,
   loadStore,
   persistImportedProject,
   updateRow,
@@ -59,12 +60,23 @@ const DEMO_USER: Staff = {
   pct: [],
 };
 
+export interface ToastItem {
+  id: number;
+  msg: string;
+  canUndo: boolean;
+}
+
 interface StoreContextValue {
   store: Store;
   loading: boolean;
   source: 'supabase' | 'local';
   currentUser: Staff;
   isAdmin: boolean;
+
+  toasts: ToastItem[];
+  pushToast: (msg: string, undo?: () => void) => void;
+  undoToast: (id: number) => void;
+  closeToast: (id: number) => void;
 
   modal: ModalKind;
   form: FormState;
@@ -150,6 +162,31 @@ function removeNode(nodes: WorkItem[], id: string): boolean {
   }
   return nodes.some((n) => removeNode(n.children, id));
 }
+// Where a node lives (its sibling list + index) — needed to splice it back on undo.
+function locateNode(nodes: WorkItem[], id: string): { list: WorkItem[]; index: number } | null {
+  const i = nodes.findIndex((n) => n.id === id);
+  if (i >= 0) return { list: nodes, index: i };
+  for (const n of nodes) {
+    const r = locateNode(n.children, id);
+    if (r) return r;
+  }
+  return null;
+}
+function wiRow(n: WorkItem): Record<string, unknown> {
+  return {
+    id: n.id, project_id: n.projectId, parent_id: n.parentId, level: n.level, title: n.title,
+    start_date: n.start, end_date: n.end, progress: n.progress, is_milestone: n.isMilestone,
+    responsible: n.responsible, deps: n.deps || [], sort: n.sort,
+  };
+}
+// Pre-order flatten (parents first) so a batch re-insert satisfies the parent_id FK.
+function flattenWI(nodes: WorkItem[], out: Record<string, unknown>[] = []): Record<string, unknown>[] {
+  nodes.forEach((n) => {
+    out.push(wiRow(n));
+    flattenWI(n.children, out);
+  });
+  return out;
+}
 function rollup(n: WorkItem): number {
   if (!n.children.length) return n.progress;
   let s = 0;
@@ -229,6 +266,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const [tick, setTick] = useState(0);
   const bump = useCallback(() => setTick((t) => t + 1), []);
+
+  // ---- undo toasts (replace confirm() dialogs) ----
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const undoFns = useRef(new Map<number, () => void>());
+  const toastSeq = useRef(1);
+  const closeToast = useCallback((id: number) => {
+    undoFns.current.delete(id);
+    setToasts((t) => t.filter((x) => x.id !== id));
+  }, []);
+  const pushToast = useCallback(
+    (msg: string, undo?: () => void) => {
+      const id = toastSeq.current++;
+      if (undo) undoFns.current.set(id, undo);
+      setToasts((t) => [...t.slice(-2), { id, msg, canUndo: !!undo }]);
+      window.setTimeout(() => closeToast(id), 7000);
+    },
+    [closeToast],
+  );
+  const undoToast = useCallback(
+    (id: number) => {
+      const fn = undoFns.current.get(id);
+      closeToast(id);
+      if (fn) fn();
+    },
+    [closeToast],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -416,22 +479,57 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const deleteStaff = useCallback(
     (id: string) => {
+      const idx = store.staff.findIndex((s) => s.id === id);
+      if (idx < 0) return;
+      const snap = store.staff[idx];
+      const snapAsg = store.assignments.filter((a) => a.staffId === id);
       store.staff = store.staff.filter((s) => s.id !== id);
-      deleteRow(sb, 'staff', { id });
+      store.assignments = store.assignments.filter((a) => a.staffId !== id);
+      deleteRow(sb, 'staff', { id }); // assignments cascade in DB
+      recomputeCapacity(store);
       bump();
+      pushToast(`${snap.name} fue eliminado del equipo`, () => {
+        store.staff.splice(Math.min(idx, store.staff.length), 0, snap);
+        store.assignments.push(...snapAsg);
+        recomputeCapacity(store);
+        bump();
+        void (async () => {
+          if (!sb) return;
+          await sb.from('staff').insert({ id: snap.id, name: snap.name, role: snap.role, email: snap.email, access: snap.access, capacity: snap.capacity, color: snap.color });
+          if (snapAsg.length) await sb.from('assignments').insert(snapAsg.map((a) => ({ id: a.id, project_id: a.projectId, staff_id: a.staffId, work_item_id: a.workItemId, hours_per_week: a.hoursPerWeek })));
+        })().catch(() => {});
+      });
     },
-    [sb, store, bump],
+    [sb, store, bump, pushToast],
   );
 
   const deleteProject = useCallback(
     (id: string) => {
-      store.projects = store.projects.filter((p) => p.id !== id);
+      const idx = store.projects.findIndex((p) => p.id === id);
+      if (idx < 0) return;
+      const snap = store.projects[idx];
+      const snapAsg = store.assignments.filter((a) => a.projectId === id);
+      store.projects.splice(idx, 1);
       store.assignments = store.assignments.filter((a) => a.projectId !== id);
       deleteRow(sb, 'projects', { id }); // work_items + assignments cascade in DB
       recomputeCapacity(store);
       bump();
+      pushToast(`Proyecto “${snap.name}” eliminado`, () => {
+        store.projects.splice(Math.min(idx, store.projects.length), 0, snap);
+        store.assignments.push(...snapAsg);
+        recomputeCapacity(store);
+        bump();
+        // re-insert in FK order: project → work_items (parents first) → assignments
+        void (async () => {
+          if (!sb) return;
+          await sb.from('projects').insert({ id: snap.id, code: snap.code, name: snap.name, client: snap.client, category: snap.cat, color: snap.color, status: snap.status, start_date: snap.start, end_date: snap.end });
+          const rows = flattenWI(snap.tree);
+          if (rows.length) await sb.from('work_items').insert(rows);
+          if (snapAsg.length) await sb.from('assignments').insert(snapAsg.map((a) => ({ id: a.id, project_id: a.projectId, staff_id: a.staffId, work_item_id: a.workItemId, hours_per_week: a.hoursPerWeek })));
+        })().catch(() => {});
+      });
     },
-    [sb, store, bump],
+    [sb, store, bump, pushToast],
   );
 
   // ---- work items ----
@@ -453,13 +551,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     (projectId: string, itemId: string) => {
       const p = store.projects.find((x) => x.id === projectId);
       if (!p) return;
-      removeNode(p.tree, itemId);
+      const loc = locateNode(p.tree, itemId);
+      if (!loc) return;
+      const [snap] = loc.list.splice(loc.index, 1);
       deleteRow(sb, 'work_items', { id: itemId }); // children cascade in DB
-      rebuildPhases(store, projectId);
       recomputeProject(store, projectId);
       bump();
+      const kids = snap.children.length;
+      pushToast(`Eliminada: “${snap.title}”${kids ? ` (+${kids} elementos)` : ''}`, () => {
+        loc.list.splice(Math.min(loc.index, loc.list.length), 0, snap);
+        insertRows(sb, 'work_items', flattenWI([snap]));
+        recomputeProject(store, projectId);
+        bump();
+      });
     },
-    [sb, store, bump],
+    [sb, store, bump, pushToast],
   );
 
   const updateWorkItem = useCallback(
@@ -511,12 +617,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
   const removeAssignment = useCallback(
     (id: string) => {
+      const snap = store.assignments.find((a) => a.id === id);
+      if (!snap) return;
       store.assignments = store.assignments.filter((a) => a.id !== id);
       deleteRow(sb, 'assignments', { id });
       recomputeCapacity(store);
       bump();
+      const who = store.staff.find((s) => s.id === snap.staffId)?.name || 'Persona';
+      pushToast(`${who} quitado del proyecto`, () => {
+        store.assignments.push(snap);
+        insertRow(sb, 'assignments', { id: snap.id, project_id: snap.projectId, staff_id: snap.staffId, work_item_id: snap.workItemId, hours_per_week: snap.hoursPerWeek });
+        recomputeCapacity(store);
+        bump();
+      });
     },
-    [sb, store, bump],
+    [sb, store, bump, pushToast],
   );
 
   // ---- dependencies + reschedule ----
@@ -538,6 +653,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const p = store.projects.find((x) => x.id === projectId);
       if (!p) return;
       const patches = reschedulePatches(p.tree, TODAY);
+      if (!patches.length) return;
+      const prev = patches
+        .map((patch) => {
+          const n = findNode(p.tree, patch.id);
+          return n ? { id: n.id, start: n.start, end: n.end } : null;
+        })
+        .filter((x): x is { id: string; start: string | null; end: string | null } => !!x);
       patches.forEach((patch) => {
         const n = findNode(p.tree, patch.id);
         if (!n) return;
@@ -545,11 +667,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         n.end = patch.end;
         updateRow(sb, 'work_items', { id: n.id }, { start_date: n.start, end_date: n.end });
       });
-      rebuildPhases(store, projectId);
       recomputeProject(store, projectId);
       bump();
+      pushToast(`Reprogramadas ${patches.length} tarea(s)`, () => {
+        prev.forEach((o) => {
+          const n = findNode(p.tree, o.id);
+          if (!n) return;
+          n.start = o.start;
+          n.end = o.end;
+          updateRow(sb, 'work_items', { id: o.id }, { start_date: o.start, end_date: o.end });
+        });
+        recomputeProject(store, projectId);
+        bump();
+      });
     },
-    [sb, store, bump],
+    [sb, store, bump, pushToast],
   );
 
   // ---- roles + role config ----
@@ -696,6 +828,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const value: StoreContextValue = useMemo(
     () => ({
       store, loading, source, currentUser: DEMO_USER, isAdmin,
+      toasts, pushToast, undoToast, closeToast,
       modal, form, importPreview, importing, importError,
       setForm, openModal, closeModal, openNewProject, openEditProject, openNewStaff, openEditStaff,
       importSchedule, clearImport, submitProject, submitStaff, deleteStaff, deleteProject,
@@ -711,7 +844,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       tick, // in-place store mutations bump this so consumers re-render immediately
-      store, loading, source, isAdmin, modal, form, importPreview, importing, importError,
+      store, loading, source, isAdmin, toasts, pushToast, undoToast, closeToast,
+      modal, form, importPreview, importing, importError,
       setForm, openModal, closeModal, openNewProject, openEditProject, openNewStaff, openEditStaff,
       importSchedule, clearImport, submitProject, submitStaff, deleteStaff, deleteProject, toggleWorkItem, deleteWorkItem,
       updateWorkItem, addWorkItem, addAssignment, removeAssignment,
