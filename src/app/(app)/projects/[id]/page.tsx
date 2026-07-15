@@ -557,7 +557,7 @@ export default function ProjectDetail() {
                   </div>
                 </div>
               )}
-              {editor.mode === 'edit' && (
+              {editor.mode === 'edit' && (editor.level === 'task' || editor.level === 'subtask') && (
                 <div>
                   <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 4 }}>Predecesoras (deben terminar antes)</label>
                   <div style={{ fontSize: 10.5, color: '#a39e97', marginBottom: 6 }}>
@@ -588,6 +588,12 @@ export default function ProjectDetail() {
                       })}
                     {allLeaves.filter((t) => t.id !== editor.itemId).length === 0 && <div style={{ fontSize: 11.5, color: '#a39e97', padding: 4 }}>No hay otras tareas.</div>}
                   </div>
+                </div>
+              )}
+              {editor.mode === 'edit' && (editor.level === 'phase' || editor.level === 'subphase') && (
+                <div style={{ fontSize: 11.5, color: '#8d8983', background: '#F6F5F2', borderRadius: 8, padding: '9px 11px', lineHeight: 1.5 }}>
+                  Las dependencias se definen por tarea, no por {editor.level === 'phase' ? 'fase' : 'subfase'}. El estado y las fechas de{' '}
+                  <b>{editor.title || 'esta ' + (editor.level === 'phase' ? 'fase' : 'subfase')}</b> se calculan automáticamente a partir de sus tareas.
                 </div>
               )}
             </div>
