@@ -28,9 +28,11 @@ export function fmtDate(s: string): string {
   return o.d + ' ' + MN[o.m - 1] + ' ' + o.y;
 }
 
+// Always includes the year ('26) — these projects span multiple years and
+// "18 Mar" alone forces the user to guess which year they're looking at.
 export function fmtShort(s: string): string {
   const o = parse(s);
-  return o.d + ' ' + MN[o.m - 1];
+  return o.d + ' ' + MN[o.m - 1] + ' ’' + String(o.y).slice(2);
 }
 
 export function isoFromAbs(abs: number): string {

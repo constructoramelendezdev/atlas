@@ -53,6 +53,7 @@ export default function ProjectDetail() {
   const [asgPhase, setAsgPhase] = useState('');
   const [statusFilter, setStatusFilter] = useState<TaskStatus | 'all'>('all');
   const [detail, setDetail] = useState<Record<string, boolean>>({});
+  const [focusId, setFocusId] = useState<string | null>(null);
 
   const rules = useMemo<ReturnType<typeof computeRules>>(() => (proj ? computeRules(proj.tree, TODAY) : new Map()), [proj]);
   const pendingReschedule = useMemo(() => (proj ? reschedulePatches(proj.tree, TODAY).length : 0), [proj]);
@@ -110,6 +111,23 @@ export default function ProjectDetail() {
       setDeps(proj.id, editor.itemId, deps);
     } else addWorkItem(proj.id, editor.parentId, editor.level, editor.title, editor.start || null, editor.end || null);
     setEditor(null);
+  };
+
+  // Clicking a bar/diamond in the Gantt expands the tree down to that item,
+  // scrolls it into view and flashes it — the strip becomes the navigator.
+  const revealItem = (targetId: string, showDetail = false) => {
+    const upd: Record<string, boolean> = {};
+    let cur: WorkItem | undefined = byId.get(targetId);
+    while (cur) {
+      if (cur.children.length) upd[cur.id] = true;
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+    setOpen((o) => ({ ...o, ...upd }));
+    setStatusFilter('all'); // make sure no filter hides it
+    if (showDetail) setDetail((m) => ({ ...m, [targetId]: true }));
+    setFocusId(targetId);
+    window.setTimeout(() => document.getElementById('wi-' + targetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+    window.setTimeout(() => setFocusId((f) => (f === targetId ? null : f)), 2400);
   };
 
   // status filter visibility
@@ -180,8 +198,8 @@ export default function ProjectDetail() {
     const opened = isOpen(n.id, depth === 0);
     if (hasKids) {
       return (
-        <div key={n.id} style={{ borderBottom: depth === 0 ? '1px solid #F0EEE9' : 'none' }}>
-          <div onClick={() => toggle(n.id)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: `11px 18px 11px ${18 + depth * 20}px`, cursor: 'pointer' }}>
+        <div key={n.id} id={'wi-' + n.id} style={{ borderBottom: depth === 0 ? '1px solid #F0EEE9' : 'none' }}>
+          <div onClick={() => toggle(n.id)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: `11px 18px 11px ${18 + depth * 20}px`, cursor: 'pointer', background: focusId === n.id ? cc.soft : undefined, transition: 'background .5s' }}>
             <span style={{ color: '#bdb8b1', fontSize: 11, transform: `rotate(${opened ? 90 : 0}deg)`, transition: 'transform .15s' }}>▸</span>
             <span style={{ fontSize: 9, fontWeight: 800, color: '#fff', background: depth === 0 ? cc.base : '#a8a39c', borderRadius: 6, padding: '3px 7px', flex: '0 0 auto', textTransform: 'uppercase' }}>
               {n.level === 'phase' ? 'Fase' : 'Sub'}
@@ -219,8 +237,8 @@ export default function ProjectDetail() {
     const showDetail = !!detail[n.id];
     const preds = (n.deps || []).map((d) => byId.get(d.id)).filter((p): p is WorkItem => !!p);
     return (
-      <div key={n.id}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: `8px 18px 8px ${30 + depth * 20}px`, borderBottom: showDetail ? 'none' : '1px solid #F4F2ED' }}>
+      <div key={n.id} id={'wi-' + n.id}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: `8px 18px 8px ${30 + depth * 20}px`, borderBottom: showDetail ? 'none' : '1px solid #F4F2ED', background: focusId === n.id ? cc.soft : undefined, transition: 'background .5s' }}>
           {n.isMilestone ? (
             <button onClick={() => toggleWorkItem(proj.id, n.id)} title={done ? 'Marcar hito pendiente' : 'Marcar hito cumplido'}
               style={{ width: 18, height: 18, border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 18px', padding: 0 }}>
@@ -331,13 +349,16 @@ export default function ProjectDetail() {
                 return (
                   <div key={ph.key + ph.start} style={{ position: 'relative', height: 34, display: 'flex', alignItems: 'center' }}>
                     {dCols.map((g, i) => (<div key={i} style={{ position: 'absolute', left: g.x, top: 0, width: 1, height: '100%', background: g.yr ? '#E7E5E0' : '#F4F2ED' }} />))}
-                    <div title={`${ph.name} · ${ph.progress}%`} style={{ position: 'absolute', left, width: w, height: 30, background: cc.base, borderRadius: 16, display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px', overflow: 'hidden' }}>
+                    <div title={`${ph.name} · ${fmtShort(ph.start)} → ${fmtShort(ph.end)} · ${ph.progress}% — clic para ver sus tareas`}
+                      onClick={() => { const root = proj.tree.find((x) => x.title === ph.name); if (root) revealItem(root.id); }}
+                      style={{ position: 'absolute', left, width: w, height: 30, background: cc.base, borderRadius: 16, display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px', overflow: 'hidden', cursor: 'pointer' }}>
                       <span style={{ fontSize: 11.5, fontWeight: 600, color: '#fff', whiteSpace: 'nowrap' }}>{ph.name}</span>
                       <span style={{ position: 'absolute', left: 0, bottom: 0, height: 3, width: `${ph.progress}%`, background: cc.deep }} />
                     </div>
                     {milestonesOfPhase(ph.name || '').map((m) => (
-                      <div key={m.id} title={`◆ ${m.title} · ${m.end ? fmtShort(m.end) : ''}${m.progress >= 100 ? ' · cumplido ✓' : ' · pendiente'}`}
-                        style={{ position: 'absolute', left: (mfloat(m.end!) - dBase) * MW - 6, top: 11, width: 12, height: 12, background: m.progress >= 100 ? cc.deep : '#fff', border: `2px solid ${cc.deep}`, transform: 'rotate(45deg)', borderRadius: 2, zIndex: 3, cursor: 'default' }} />
+                      <div key={m.id} title={`◆ ${m.title} · ${m.end ? fmtShort(m.end) : ''}${m.progress >= 100 ? ' · cumplido ✓' : ' · pendiente'} — clic para ver detalle`}
+                        onClick={() => revealItem(m.id, true)}
+                        style={{ position: 'absolute', left: (mfloat(m.end!) - dBase) * MW - 6, top: 11, width: 12, height: 12, background: m.progress >= 100 ? cc.deep : '#fff', border: `2px solid ${cc.deep}`, transform: 'rotate(45deg)', borderRadius: 2, zIndex: 3, cursor: 'pointer' }} />
                     ))}
                   </div>
                 );
@@ -347,47 +368,9 @@ export default function ProjectDetail() {
         </div>
       )}
 
-      {/* team / assignments */}
-      <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: '16px 18px', marginBottom: 20 }}>
-        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 12 }}>Equipo del proyecto</div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: projAssignments.length ? 14 : 0 }}>
-          <select value={asgStaff} onChange={(e) => setAsgStaff(e.target.value)} style={{ height: 36, minWidth: 180, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 10px', fontSize: 13, background: '#fff' }}>
-            <option value="">Elegir persona…</option>
-            {store.staff.map((s) => (<option key={s.id} value={s.id}>{s.name} · {s.role}</option>))}
-          </select>
-          <select value={asgPhase} onChange={(e) => setAsgPhase(e.target.value)} style={{ height: 36, minWidth: 160, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 10px', fontSize: 13, background: '#fff' }}>
-            <option value="">Proyecto completo</option>
-            {phaseOptions.map((n) => (<option key={n.id} value={n.id}>{n.title}</option>))}
-          </select>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <input value={asgHours} onChange={(e) => setAsgHours(e.target.value)} type="number" className="mono" style={{ width: 60, height: 36, border: '1px solid #E2E0DB', borderRadius: 8, textAlign: 'center', fontSize: 13 }} />
-            <span style={{ fontSize: 12, color: '#a39e97' }}>h/sem</span>
-          </div>
-          <button
-            onClick={() => { if (asgStaff) { addAssignment(proj.id, asgStaff, Number(asgHours) || 0, asgPhase || null); setAsgStaff(''); setAsgPhase(''); } }}
-            style={{ height: 36, padding: '0 14px', border: 'none', borderRadius: 8, background: ACCENT, color: '#fff', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
-          >
-            Asignar
-          </button>
-        </div>
-        {projAssignments.map((a) => {
-          const s = staffById(a.staffId);
-          if (!s) return null;
-          const phaseName = a.workItemId ? proj.tree.flatMap(function f(n): WorkItem[] { return [n, ...n.children.flatMap(f)]; }).find((n) => n.id === a.workItemId)?.title || '' : 'Proyecto completo';
-          return (
-            <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '8px 0', borderBottom: '1px solid #F4F2ED' }}>
-              <div style={{ width: 30, height: 30, borderRadius: '50%', background: s.color, color: '#fff', fontSize: 10, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 30px' }}>{s.initials}</div>
-              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12.5, fontWeight: 600 }}>{s.name}</div><div style={{ fontSize: 11, color: '#a39e97' }}>{s.role}</div></div>
-              <span style={{ fontSize: 11, color: '#8d8983' }}>{phaseName}</span>
-              <span className="mono" style={{ fontSize: 11.5, fontWeight: 700, color: cc.deep, background: cc.soft, borderRadius: 5, padding: '2px 7px' }}>{a.hoursPerWeek}h/sem</span>
-              <button onClick={() => removeAssignment(a.id)} title="Quitar del proyecto" style={iconBtn('#EFE3E3', '#C0392B')}>✕</button>
-            </div>
-          );
-        })}
-        {!projAssignments.length && <div style={{ fontSize: 12, color: '#a39e97' }}>Nadie asignado todavía.</div>}
-      </div>
-
-      <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, overflow: 'hidden' }}>
+      {/* tasks (left, right under the Gantt) + team (right column) */}
+      <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+      <div style={{ flex: '1 1 560px', minWidth: 0, background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, overflow: 'hidden' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '13px 18px', borderBottom: '1px solid #ECEAE5', flexWrap: 'wrap' }}>
           <div style={{ fontSize: 13, fontWeight: 700 }}>Fases, subfases y tareas</div>
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginLeft: 6 }}>
@@ -424,9 +407,52 @@ export default function ProjectDetail() {
         )}
       </div>
 
+      {/* team / assignments — compact side card */}
+      <div style={{ flex: '1 1 280px', maxWidth: 400, background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: '16px 18px' }}>
+        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 12 }}>Equipo del proyecto</div>
+        <div style={{ display: 'grid', gap: 8, marginBottom: projAssignments.length ? 14 : 0 }}>
+          <select value={asgStaff} onChange={(e) => setAsgStaff(e.target.value)} style={{ width: '100%', height: 36, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 10px', fontSize: 13, background: '#fff' }}>
+            <option value="">Elegir persona…</option>
+            {store.staff.map((s) => (<option key={s.id} value={s.id}>{s.name} · {s.role}</option>))}
+          </select>
+          <select value={asgPhase} onChange={(e) => setAsgPhase(e.target.value)} style={{ width: '100%', height: 36, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 10px', fontSize: 13, background: '#fff' }}>
+            <option value="">Proyecto completo</option>
+            {phaseOptions.map((n) => (<option key={n.id} value={n.id}>{n.title}</option>))}
+          </select>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input value={asgHours} onChange={(e) => setAsgHours(e.target.value)} type="number" className="mono" style={{ width: 64, height: 36, border: '1px solid #E2E0DB', borderRadius: 8, textAlign: 'center', fontSize: 13 }} />
+            <span style={{ fontSize: 12, color: '#a39e97' }}>h/sem</span>
+            <button
+              onClick={() => { if (asgStaff) { addAssignment(proj.id, asgStaff, Number(asgHours) || 0, asgPhase || null); setAsgStaff(''); setAsgPhase(''); } }}
+              style={{ marginLeft: 'auto', height: 36, padding: '0 16px', border: 'none', borderRadius: 8, background: ACCENT, color: '#fff', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
+            >
+              Asignar
+            </button>
+          </div>
+        </div>
+        {projAssignments.map((a) => {
+          const s = staffById(a.staffId);
+          if (!s) return null;
+          const phaseName = a.workItemId ? proj.tree.flatMap(function f(n): WorkItem[] { return [n, ...n.children.flatMap(f)]; }).find((n) => n.id === a.workItemId)?.title || '' : 'Proyecto completo';
+          return (
+            <div key={a.id} style={{ padding: '9px 0', borderBottom: '1px solid #F4F2ED' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 30, height: 30, borderRadius: '50%', background: s.color, color: '#fff', fontSize: 10, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 30px' }}>{s.initials}</div>
+                <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.name}</div><div style={{ fontSize: 11, color: '#a39e97' }}>{s.role}</div></div>
+                <span className="mono" style={{ fontSize: 11.5, fontWeight: 700, color: cc.deep, background: cc.soft, borderRadius: 5, padding: '2px 7px', flex: '0 0 auto' }}>{a.hoursPerWeek}h/sem</span>
+                <button onClick={() => removeAssignment(a.id)} title="Quitar del proyecto" style={iconBtn('#EFE3E3', '#C0392B')}>✕</button>
+              </div>
+              <div title={phaseName} style={{ margin: '3px 0 0 40px', fontSize: 11, color: '#8d8983', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{phaseName}</div>
+            </div>
+          );
+        })}
+        {!projAssignments.length && <div style={{ fontSize: 12, color: '#a39e97' }}>Nadie asignado todavía.</div>}
+      </div>
+      </div>
+
       {editor && (
-        <div onClick={() => setEditor(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(20,18,16,.42)', backdropFilter: 'blur(2px)', zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: 16, padding: '24px 26px', width: 420, maxWidth: '94vw', boxShadow: '0 24px 70px rgba(0,0,0,.3)' }}>
+        <div onClick={() => setEditor(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(20,18,16,.42)', backdropFilter: 'blur(2px)', zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: 16, padding: '24px 26px', width: 520, maxWidth: '94vw', maxHeight: '88vh', overflowY: 'auto', boxShadow: '0 24px 70px rgba(0,0,0,.3)' }}>
             <div style={{ fontSize: 16, fontWeight: 800, marginBottom: 16 }}>
               {editor.mode === 'edit' ? 'Editar' : 'Agregar'} {editor.level === 'phase' ? 'fase' : editor.level === 'subphase' ? 'subfase' : 'tarea'}
             </div>
@@ -451,13 +477,14 @@ export default function ProjectDetail() {
               {editor.mode === 'edit' && (
                 <div>
                   <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#6b6760', marginBottom: 6 }}>Predecesoras (deben terminar antes)</label>
-                  <div style={{ maxHeight: 140, overflow: 'auto', border: '1px solid #EDEBE6', borderRadius: 8, padding: 6 }}>
+                  <div style={{ maxHeight: 200, overflow: 'auto', border: '1px solid #EDEBE6', borderRadius: 8, padding: 6 }}>
                     {allLeaves.filter((t) => t.id !== editor.itemId).map((t) => {
                       const on = editor.deps.includes(t.id);
                       return (
                         <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 4px', fontSize: 12, cursor: 'pointer' }}>
                           <input type="checkbox" checked={on} onChange={(e) => setEditor({ ...editor, deps: e.target.checked ? [...editor.deps, t.id] : editor.deps.filter((x) => x !== t.id) })} />
-                          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.title}</span>
+                          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>{t.title}</span>
+                          {t.end && <span className="mono" style={{ fontSize: 10.5, color: '#a39e97', flex: '0 0 auto' }}>{fmtShort(t.end)}</span>}
                         </label>
                       );
                     })}

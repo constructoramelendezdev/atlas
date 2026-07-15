@@ -14,6 +14,7 @@ import type {
   Store,
 } from './types';
 import { emailFromName, initials, isoFromAbs, mfloat } from './dates';
+import { rollupDates } from './tree';
 
 export interface ProjectInput {
   id?: string;
@@ -261,7 +262,12 @@ export function buildSeedStore(): Store {
     const m1 = mk('wm1', 'task', 'Hito demo', '2026-07-20', '2026-07-20', { parentId: 'wf1', ms: true });
     (phase.children as unknown[]).push(t1, t2, m1);
     p.tree = [phase as unknown as Store['projects'][0]['tree'][0]];
-    p.phases = [{ key: 'FASE D', name: 'FASE DEMO', start: phase.start, end: phase.end, sAbs: mfloat(phase.start), eAbs: mfloat(phase.end), progress: 33 }];
+    p.tree.forEach(rollupDates); // container dates follow the tasks
+    p.phases = [{ key: 'FASE D', name: 'FASE DEMO', start: p.tree[0].start!, end: p.tree[0].end!, sAbs: mfloat(p.tree[0].start!), eAbs: mfloat(p.tree[0].end!), progress: 33 }];
+    p.start = p.phases[0].start;
+    p.end = p.phases[0].end;
+    p.sAbs = p.phases[0].sAbs;
+    p.eAbs = p.phases[0].eAbs;
   }
   return s;
 }

@@ -18,6 +18,7 @@ import {
   persistImportedProject,
   updateRow,
 } from '@/lib/data/repository';
+import { rollupDates } from '@/lib/data/tree';
 import { buildSeedStore } from '@/lib/data/seed';
 import type { Role, Staff, Store, WorkDep, WorkItem, WorkLevel } from '@/lib/data/types';
 import { initials, mfloat } from '@/lib/data/dates';
@@ -160,10 +161,8 @@ function recomputeProject(store: Store, projectId: string) {
   const p = store.projects.find((x) => x.id === projectId);
   if (!p) return;
   p.tree.forEach(rollup);
-  p.phases.forEach((ph) => {
-    const node = p.tree.find((n) => n.title === ph.name);
-    if (node) ph.progress = node.progress;
-  });
+  p.tree.forEach(rollupDates); // phases/subphases follow their tasks' dates
+  rebuildPhases(store, projectId); // strip bars pick up rolled-up dates + progress
   p.overall = p.phases.length
     ? Math.round(p.phases.reduce((a, x) => a + x.progress, 0) / p.phases.length)
     : 0;

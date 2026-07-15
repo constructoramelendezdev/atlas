@@ -7,6 +7,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { buildSeedStore } from './seed';
 import { mfloat } from './dates';
+import { rollupDates } from './tree';
 import type { Phase, PhaseTemplate, Project, Staff, Store, WorkItem } from './types';
 import type { ParsedNode } from '../import/parseSchedule';
 
@@ -112,9 +113,16 @@ export async function loadStore(sb: SupabaseClient | null): Promise<LoadResult> 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const tree = buildTree((wiByProject.get(p.id) as any[]) || []);
       tree.forEach(rollup);
+      tree.forEach(rollupDates);
       const phases = phasesFromTree(tree);
-      const start = p.start_date || phases[0]?.start || '2026-01-01';
-      const end = p.end_date || phases[phases.length - 1]?.end || '2026-12-31';
+      // when a schedule exists, the project span follows the actual tasks —
+      // the projects row's start/end go stale after task edits (the 2015 bug)
+      const start = phases.length
+        ? phases.reduce((m, x) => (x.start < m ? x.start : m), phases[0].start)
+        : p.start_date || '2026-01-01';
+      const end = phases.length
+        ? phases.reduce((m, x) => (x.end > m ? x.end : m), phases[0].end)
+        : p.end_date || '2026-12-31';
       const sAbs = phases.length ? Math.min(...phases.map((x) => x.sAbs)) : mfloat(start);
       const eAbs = phases.length ? Math.max(...phases.map((x) => x.eAbs)) : mfloat(end);
       const overall = phases.length
