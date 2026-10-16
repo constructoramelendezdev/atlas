@@ -107,7 +107,7 @@ export default function Settings() {
           <div style={{ fontSize: 12, color: '#9a958e', marginBottom: 14 }}>Renombra, ajusta el peso o agrega fases. El peso define la proporción del cronograma.</div>
           {store.phases.map((ph, idx) => (
             <div key={ph.key + idx} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 0', borderBottom: '1px solid #F4F2ED' }}>
-              <span style={badge}>{ph.key}</span>
+              <span style={badge}>{idx + 1}</span>
               <input
                 value={ph.name}
                 onChange={(e) => renamePhase(idx, e.target.value)}
@@ -268,7 +268,7 @@ export default function Settings() {
             <thead>
               <tr>
                 <th style={{ textAlign: 'left', padding: '6px 10px', color: '#9a958e', fontWeight: 600, borderBottom: '1px solid #ECEAE5' }}>Rol \ Fase</th>
-                {store.phases.map((ph) => (<th key={ph.key} style={{ padding: '6px 8px', color: '#9a958e', fontWeight: 600, borderBottom: '1px solid #ECEAE5', whiteSpace: 'nowrap' }}>{ph.key}</th>))}
+                {store.phases.map((ph) => (<th key={ph.key} style={{ padding: '6px 8px', color: '#9a958e', fontWeight: 600, borderBottom: '1px solid #ECEAE5', whiteSpace: 'nowrap' }}>{ph.name}</th>))}
               </tr>
             </thead>
             <tbody>

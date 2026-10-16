@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import AppShell from '@/components/AppShell';
+import Shell from '@/components/pm/Shell';
 import { getServerSupabase } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
@@ -23,7 +23,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const { data: role } = wsId ? await pm.rpc('workspace_role', { p_workspace: wsId }) : { data: null };
   if (role !== 'admin') return <Restricted email={user.email ?? ''} />;
 
-  return <AppShell>{children}</AppShell>;
+  return <Shell>{children}</Shell>;
 }
 
 function Restricted({ email, detail }: { email: string; detail?: string }) {
