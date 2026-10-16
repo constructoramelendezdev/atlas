@@ -73,7 +73,16 @@ function LoginInner() {
         }
       }
     } catch (e) {
-      setErr((e as Error).message || 'No se pudo autenticar.');
+      const m = (e as Error).message || '';
+      // El trigger de dominio en auth.users rechaza correos no corporativos;
+      // Supabase Auth lo devuelve como un error genérico de base de datos.
+      if (mode === 'signup' && /database error|corporativo/i.test(m)) {
+        setErr('Solo se pueden crear cuentas con el correo corporativo.');
+      } else if (/invalid login credentials/i.test(m)) {
+        setErr('Correo o contraseña incorrectos.');
+      } else {
+        setErr(m || 'No se pudo autenticar.');
+      }
     } finally {
       setBusy(false);
     }
@@ -185,7 +194,7 @@ function LoginInner() {
               type="email"
               required
               style={inp}
-              placeholder="nombre@constructora.com"
+              placeholder="nombre@constructoramelendez.com"
             />
           </div>
           <div>
