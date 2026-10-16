@@ -121,6 +121,7 @@ export interface PhaseTemplate {
   phases: { key: string; name: string; w: number }[];
   kind?: 'workflow' | 'schedule';
   nodes?: import('../import/parseSchedule').ParsedNode[]; // for kind='schedule'
+  readonly?: boolean; // plantilla del modelo (pm.templates): no se guarda desde aquí
 }
 
 export interface ProjectAssignment {

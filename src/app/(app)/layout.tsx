@@ -4,9 +4,9 @@ import { getServerSupabase } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
-// ATLAS v1 está restringido a administradores mientras se construye v2.
-// El middleware ya exige sesión; aquí se valida el rol contra la base
-// (public.is_admin()), que es la misma regla que aplican las políticas RLS.
+// ATLAS está restringido a administradores del espacio de trabajo mientras se
+// migra. El middleware ya exige sesión; aquí se valida el rol con
+// pm.workspace_role(), la misma regla que aplican las políticas RLS.
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const sb = getServerSupabase();
   if (!sb) redirect('/login');
@@ -16,13 +16,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   } = await sb.auth.getUser();
   if (!user) redirect('/login');
 
-  const { data: isAdmin } = await sb.rpc('is_admin');
-  if (!isAdmin) return <Restricted email={user.email ?? ''} />;
+  const pm = sb.schema('pm');
+  const { data: ws, error: wsErr } = await pm.from('workspaces').select('id').order('created_at').limit(1);
+  if (wsErr) return <Restricted email={user.email ?? ''} detail={`No se pudo verificar el acceso: ${wsErr.message}`} />;
+  const wsId = ws?.[0]?.id as string | undefined;
+  const { data: role } = wsId ? await pm.rpc('workspace_role', { p_workspace: wsId }) : { data: null };
+  if (role !== 'admin') return <Restricted email={user.email ?? ''} />;
 
   return <AppShell>{children}</AppShell>;
 }
 
-function Restricted({ email }: { email: string }) {
+function Restricted({ email, detail }: { email: string; detail?: string }) {
   return (
     <div
       style={{
@@ -51,6 +55,11 @@ function Restricted({ email }: { email: string }) {
           nueva versión. Tu cuenta <b>{email}</b> quedó registrada; un administrador te dará acceso
           cuando esté lista.
         </div>
+        {detail && (
+          <div style={{ fontSize: 11.5, color: '#A8121A', background: '#FCE7E8', borderRadius: 8, padding: '9px 12px', marginBottom: 16 }}>
+            {detail}
+          </div>
+        )}
         <form action="/auth/signout" method="post">
           <button
             type="submit"

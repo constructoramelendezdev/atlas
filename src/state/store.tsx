@@ -11,19 +11,13 @@ import React, {
 } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getBrowserSupabase } from '@/lib/supabase/client';
-import {
-  deleteRow,
-  insertRow,
-  insertRows,
-  loadStore,
-  persistImportedProject,
-  updateRow,
-} from '@/lib/data/repository';
+import { emptyStore, loadPmStore, PmWriter } from '@/lib/data/pmRepo';
 import { rollupDates } from '@/lib/data/tree';
 import { buildSeedStore } from '@/lib/data/seed';
 import type { Role, Staff, Store, WorkDep, WorkItem, WorkLevel } from '@/lib/data/types';
 import { initials, mfloat } from '@/lib/data/dates';
 import { ACCENT, TODAY } from '@/lib/design/tokens';
+import type { Status } from '@/lib/design/tokens';
 import type { ParsedNode, ParsedSchedule } from '@/lib/import/parseSchedule';
 import { reschedulePatches } from '@/lib/pm/rules';
 
@@ -46,15 +40,15 @@ export interface FormState {
   scolor?: string;
 }
 
-// Fixed identity for the no-auth demo. Everyone acts as this admin.
-const DEMO_USER: Staff = {
-  id: 'demo-admin',
-  name: 'Administrador',
-  role: 'Principal',
-  access: 'admin',
+// Identidad mientras carga, o si la cuenta no tiene persona enlazada.
+const GUEST_USER: Staff = {
+  id: 'guest',
+  name: 'Usuario',
+  role: '—',
+  access: 'viewer',
   color: ACCENT,
   capacity: 42,
-  initials: 'AD',
+  initials: '?',
   email: '',
   assign: [],
   pct: [],
@@ -172,21 +166,6 @@ function locateNode(nodes: WorkItem[], id: string): { list: WorkItem[]; index: n
   }
   return null;
 }
-function wiRow(n: WorkItem): Record<string, unknown> {
-  return {
-    id: n.id, project_id: n.projectId, parent_id: n.parentId, level: n.level, title: n.title,
-    start_date: n.start, end_date: n.end, progress: n.progress, is_milestone: n.isMilestone,
-    responsible: n.responsible, deps: n.deps || [], sort: n.sort,
-  };
-}
-// Pre-order flatten (parents first) so a batch re-insert satisfies the parent_id FK.
-function flattenWI(nodes: WorkItem[], out: Record<string, unknown>[] = []): Record<string, unknown>[] {
-  nodes.forEach((n) => {
-    out.push(wiRow(n));
-    flattenWI(n.children, out);
-  });
-  return out;
-}
 function rollup(n: WorkItem): number {
   if (!n.children.length) return n.progress;
   let s = 0;
@@ -243,6 +222,11 @@ function recomputeCapacity(store: Store) {
   });
 }
 
+// Peso y rol por defecto de cada tipo de etapa (pm.settings 'ui_phase_config').
+function phaseConfigOf(store: Store): Record<string, { w: number; defaultRole?: string }> {
+  return Object.fromEntries(store.phases.map((p) => [p.key, { w: p.w, defaultRole: p.defaultRole }]));
+}
+
 function nextCodeFrom(store: Store): string {
   const codes = store.projects.map((p) => parseInt(p.code)).filter((n) => !isNaN(n));
   return String(Math.max(25000, ...(codes.length ? codes : [25000])) + 1);
@@ -253,7 +237,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   if (sbRef.current === null) sbRef.current = getBrowserSupabase();
   const sb = sbRef.current;
 
-  const [store, setStore] = useState<Store>(() => buildSeedStore());
+  const [store, setStore] = useState<Store>(() => (sb ? emptyStore() : buildSeedStore()));
+  const writerRef = useRef<PmWriter | null>(null);
+  const w = () => writerRef.current;
+  const [meEmail, setMeEmail] = useState('');
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState<'supabase' | 'local'>('local');
 
@@ -295,17 +282,39 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { store: loaded, source: src } = await loadStore(sb);
-    setStore(loaded);
-    setSource(src);
-    setLoading(false);
-  }, [sb]);
+    if (!sb) {
+      setStore(buildSeedStore());
+      setSource('local');
+      setLoading(false);
+      return;
+    }
+    try {
+      const { store: loaded, ctx } = await loadPmStore(sb);
+      writerRef.current = new PmWriter(sb, ctx, (msg) => pushToast(msg));
+      setStore(loaded);
+      setSource('supabase');
+      const { data } = await sb.auth.getUser();
+      setMeEmail((data.user?.email || '').toLowerCase());
+    } catch (e) {
+      writerRef.current = null;
+      setStore(emptyStore());
+      setSource('local');
+      pushToast(`No se pudieron cargar los datos: ${(e as Error).message || 'error desconocido'}`);
+    } finally {
+      setLoading(false);
+    }
+  }, [sb, pushToast]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const isAdmin = true; // no-auth demo
+  const currentUser = useMemo(
+    () => store.staff.find((x) => meEmail && x.email.toLowerCase() === meEmail) || GUEST_USER,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store, meEmail, tick],
+  );
+  const isAdmin = currentUser.access === 'admin';
 
   const setForm = useCallback((patch: Partial<FormState>) => setFormState((f) => ({ ...f, ...patch })), []);
   const openModal = useCallback((kind: ModalKind, f?: FormState) => {
@@ -388,17 +397,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       pr.cat = f.category || pr.cat;
       pr.color = f.color || pr.color;
       pr.status = (f.status as typeof pr.status) || pr.status;
-      updateRow(sb, 'projects', { id: pr.id }, {
-        code: pr.code, name: pr.name, client: pr.client, category: pr.cat,
-        status: pr.status, color: pr.color,
-      });
+      void w()?.saveProject({ id: pr.id, code: pr.code, name: pr.name, client: pr.client, cat: pr.cat, status: pr.status as Status }, false);
       setModal(null);
       bump();
       return pr.id;
     }
     if (!f.name) return null;
     // Import-based create
-    if (importPreview && sb) {
+    if (importPreview && w()) {
       const flat: string[] = [];
       const collect = (arr: ParsedSchedule['nodes']) =>
         arr.forEach((n) => {
@@ -408,19 +414,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         });
       collect(importPreview.nodes);
       flat.sort();
-      const id = await persistImportedProject(
-        sb,
-        {
-          code: f.code || nextCodeFrom(store),
-          name: f.name,
-          client: f.client || '—',
-          category: f.category || 'Residencial',
-          color: f.color || 'red',
-          start: flat[0] || '2025-01-01',
-          end: flat[flat.length - 1] || '2025-12-31',
-        },
-        importPreview.nodes,
-      );
+      let id: string;
+      try {
+        id = await w()!.importProject(
+          { code: f.code || nextCodeFrom(store), name: f.name, client: f.client || '—', category: f.category || '—' },
+          importPreview.nodes,
+        );
+      } catch (e) {
+        pushToast(`No se pudo crear el proyecto: ${(e as Error).message}`);
+        return null;
+      }
       setModal(null);
       setImportPreview(null);
       await load();
@@ -434,14 +437,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       color: f.color || 'red', status: 'Active', start: '', end: '', sAbs: 0, eAbs: 0,
       phases: [], overall: 0, assigned: 0, tree: [],
     });
-    insertRow(sb, 'projects', {
-      id, code, name: f.name, client: f.client || '—',
-      category: f.category || 'Residencial', color: f.color || 'red', status: 'Active',
-    });
+    void w()?.saveProject({ id, code, name: f.name, client: f.client || '—', cat: f.category || '—', status: 'Active' }, true);
     setModal(null);
     bump();
     return id;
-  }, [form, importPreview, sb, store, bump, load]);
+  }, [form, importPreview, store, bump, load, pushToast]);
 
   // ---- staff ----
   const submitStaff = useCallback(() => {
@@ -453,9 +453,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         s.name = f.name; s.email = f.email || s.email; s.role = f.role || s.role;
         s.capacity = Number(f.capacity) || s.capacity; s.access = (f.access as Staff['access']) || s.access;
         s.color = f.scolor || s.color; s.initials = initials(f.name);
-        updateRow(sb, 'staff', { id: s.id }, {
-          name: s.name, role: s.role, email: s.email, capacity: s.capacity, access: s.access, color: s.color,
-        });
+        void w()?.savePerson(s, false);
       }
       setModal(null);
       bump();
@@ -469,10 +467,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
     store.staff.push(st);
     // insert WITH the client id so later edits/deletes match; optimistic, no reload
-    insertRow(sb, 'staff', {
-      id: st.id, name: st.name, role: st.role, email: st.email, access: st.access,
-      capacity: st.capacity, color: st.color,
-    });
+    void w()?.savePerson(st, true);
     setModal(null);
     bump();
   }, [form, sb, store, bump]);
@@ -485,7 +480,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const snapAsg = store.assignments.filter((a) => a.staffId === id);
       store.staff = store.staff.filter((s) => s.id !== id);
       store.assignments = store.assignments.filter((a) => a.staffId !== id);
-      deleteRow(sb, 'staff', { id }); // assignments cascade in DB
+      void w()?.setPersonActive(id, false);
+      snapAsg.forEach((a) => void w()?.setAssignmentActive(a.id, false));
       recomputeCapacity(store);
       bump();
       pushToast(`${snap.name} fue eliminado del equipo`, () => {
@@ -493,11 +489,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         store.assignments.push(...snapAsg);
         recomputeCapacity(store);
         bump();
-        void (async () => {
-          if (!sb) return;
-          await sb.from('staff').insert({ id: snap.id, name: snap.name, role: snap.role, email: snap.email, access: snap.access, capacity: snap.capacity, color: snap.color });
-          if (snapAsg.length) await sb.from('assignments').insert(snapAsg.map((a) => ({ id: a.id, project_id: a.projectId, staff_id: a.staffId, work_item_id: a.workItemId, hours_per_week: a.hoursPerWeek })));
-        })().catch(() => {});
+        void w()?.setPersonActive(snap.id, true);
+        snapAsg.forEach((a) => void w()?.setAssignmentActive(a.id, true));
       });
     },
     [sb, store, bump, pushToast],
@@ -511,7 +504,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const snapAsg = store.assignments.filter((a) => a.projectId === id);
       store.projects.splice(idx, 1);
       store.assignments = store.assignments.filter((a) => a.projectId !== id);
-      deleteRow(sb, 'projects', { id }); // work_items + assignments cascade in DB
+      void w()?.setProjectDeleted(id, true);
       recomputeCapacity(store);
       bump();
       pushToast(`Proyecto “${snap.name}” eliminado`, () => {
@@ -519,14 +512,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         store.assignments.push(...snapAsg);
         recomputeCapacity(store);
         bump();
-        // re-insert in FK order: project → work_items (parents first) → assignments
-        void (async () => {
-          if (!sb) return;
-          await sb.from('projects').insert({ id: snap.id, code: snap.code, name: snap.name, client: snap.client, category: snap.cat, color: snap.color, status: snap.status, start_date: snap.start, end_date: snap.end });
-          const rows = flattenWI(snap.tree);
-          if (rows.length) await sb.from('work_items').insert(rows);
-          if (snapAsg.length) await sb.from('assignments').insert(snapAsg.map((a) => ({ id: a.id, project_id: a.projectId, staff_id: a.staffId, work_item_id: a.workItemId, hours_per_week: a.hoursPerWeek })));
-        })().catch(() => {});
+        void w()?.setProjectDeleted(snap.id, false);
       });
     },
     [sb, store, bump, pushToast],
@@ -540,7 +526,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const n = findNode(p.tree, itemId);
       if (!n || n.children.length) return; // only leaves toggle
       n.progress = n.progress >= 100 ? 0 : 100;
-      updateRow(sb, 'work_items', { id: n.id }, { progress: n.progress });
+      void w()?.setProgress(n.id, n.progress);
       recomputeProject(store, projectId);
       bump();
     },
@@ -554,13 +540,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const loc = locateNode(p.tree, itemId);
       if (!loc) return;
       const [snap] = loc.list.splice(loc.index, 1);
-      deleteRow(sb, 'work_items', { id: itemId }); // children cascade in DB
+      void w()?.setNodeDeleted(snap, true);
       recomputeProject(store, projectId);
       bump();
       const kids = snap.children.length;
       pushToast(`Eliminada: “${snap.title}”${kids ? ` (+${kids} elementos)` : ''}`, () => {
         loc.list.splice(Math.min(loc.index, loc.list.length), 0, snap);
-        insertRows(sb, 'work_items', flattenWI([snap]));
+        void w()?.setNodeDeleted(snap, false);
         recomputeProject(store, projectId);
         bump();
       });
@@ -577,8 +563,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (patch.title !== undefined) n.title = patch.title;
       if (patch.start !== undefined) n.start = patch.start || null;
       if (patch.end !== undefined) n.end = patch.end || null;
+      const milestoneChanged = patch.isMilestone !== undefined && patch.isMilestone !== n.isMilestone;
       if (patch.isMilestone !== undefined) n.isMilestone = patch.isMilestone;
-      updateRow(sb, 'work_items', { id: itemId }, { title: n.title, start_date: n.start, end_date: n.end, is_milestone: n.isMilestone });
+      void w()?.updateNode(n, milestoneChanged);
       rebuildPhases(store, projectId);
       recomputeProject(store, projectId);
       bump();
@@ -596,7 +583,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const parent = findNode(p.tree, parentId);
         if (parent) parent.children.push(node);
       } else p.tree.push(node);
-      insertRow(sb, 'work_items', { id, project_id: projectId, parent_id: parentId, level, title, start_date: start, end_date: end, is_milestone: node.isMilestone, sort: 999 });
+      void w()?.addNode(node);
       rebuildPhases(store, projectId);
       recomputeProject(store, projectId);
       bump();
@@ -608,8 +595,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const addAssignment = useCallback(
     (projectId: string, staffId: string, hoursPerWeek: number, workItemId: string | null) => {
       const id = crypto.randomUUID();
-      store.assignments.push({ id, projectId, staffId, workItemId, hoursPerWeek });
-      insertRow(sb, 'assignments', { id, project_id: projectId, staff_id: staffId, work_item_id: workItemId, hours_per_week: hoursPerWeek });
+      const a = { id, projectId, staffId, workItemId, hoursPerWeek };
+      store.assignments.push(a);
+      void w()?.addAssignment(a);
       recomputeCapacity(store);
       bump();
     },
@@ -620,13 +608,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const snap = store.assignments.find((a) => a.id === id);
       if (!snap) return;
       store.assignments = store.assignments.filter((a) => a.id !== id);
-      deleteRow(sb, 'assignments', { id });
+      void w()?.setAssignmentActive(id, false);
       recomputeCapacity(store);
       bump();
       const who = store.staff.find((s) => s.id === snap.staffId)?.name || 'Persona';
       pushToast(`${who} quitado del proyecto`, () => {
         store.assignments.push(snap);
-        insertRow(sb, 'assignments', { id: snap.id, project_id: snap.projectId, staff_id: snap.staffId, work_item_id: snap.workItemId, hours_per_week: snap.hoursPerWeek });
+        void w()?.setAssignmentActive(snap.id, true);
         recomputeCapacity(store);
         bump();
       });
@@ -642,7 +630,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const n = findNode(p.tree, itemId);
       if (!n) return;
       n.deps = deps;
-      updateRow(sb, 'work_items', { id: itemId }, { deps });
+      void w()?.setDeps(itemId, deps);
       bump();
     },
     [sb, store, bump],
@@ -665,7 +653,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (!n) return;
         n.start = patch.start;
         n.end = patch.end;
-        updateRow(sb, 'work_items', { id: n.id }, { start_date: n.start, end_date: n.end });
+        void w()?.setDates(n.id, n.start, n.end);
       });
       recomputeProject(store, projectId);
       bump();
@@ -675,7 +663,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (!n) return;
           n.start = o.start;
           n.end = o.end;
-          updateRow(sb, 'work_items', { id: o.id }, { start_date: o.start, end_date: o.end });
+          void w()?.setDates(o.id, o.start, o.end);
         });
         recomputeProject(store, projectId);
         bump();
@@ -689,7 +677,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!name.trim() || store.roles.some((r) => r.name === name)) return;
     const role: Role = { id: crypto.randomUUID(), name: name.trim(), sort: store.roles.length, overheadPct: 0 };
     store.roles.push(role);
-    insertRow(sb, 'roles', { name: role.name, sort: role.sort });
+    void w()?.addRole(role).then((id) => { if (id) role.id = id; });
     bump();
   }, [sb, store, bump]);
   const renameRole = useCallback((id: string, name: string) => {
@@ -697,25 +685,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!r || !name.trim()) return;
     const old = r.name;
     r.name = name.trim();
-    updateRow(sb, 'roles', { id }, { name: r.name });
-    // propagate to staff with the old role name
-    store.staff.forEach((s) => { if (s.role === old) { s.role = r.name; updateRow(sb, 'staff', { id: s.id }, { role: r.name }); } });
+    void w()?.updateRole(id, { name: r.name });
+    // las personas apuntan al rol por id; solo se refleja el nombre en pantalla
+    store.staff.forEach((s) => { if (s.role === old) s.role = r.name; });
     bump();
   }, [sb, store, bump]);
   const deleteRole = useCallback((id: string) => {
     store.roles = store.roles.filter((x) => x.id !== id);
-    deleteRow(sb, 'roles', { id });
+    void w()?.deactivateRole(id);
     bump();
   }, [sb, store, bump]);
   const setRolePhaseHours = useCallback((role: string, phaseKey: string, hours: number) => {
     const ex = store.rolePhaseHours.find((r) => r.role === role && r.phaseKey === phaseKey);
     if (ex) ex.hours = hours; else store.rolePhaseHours.push({ role, phaseKey, hours });
-    if (sb) sb.from('role_phase_hours').upsert({ role, phase_key: phaseKey, hours }, { onConflict: 'role,phase_key' }).then(() => {}, () => {});
+    void w()?.putSetting('rolePhaseHours', store.rolePhaseHours);
     bump();
   }, [sb, store, bump]);
   const setPhaseDefaultRole = useCallback((idx: number, role: string) => {
     store.phases[idx].defaultRole = role || undefined;
-    updateRow(sb, 'workflow_phases', { key: store.phases[idx].key }, { default_role: role || null });
+    void w()?.putSetting('phaseConfig', phaseConfigOf(store));
     bump();
   }, [sb, store, bump]);
 
@@ -724,19 +712,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const r = store.roles.find((x) => x.id === id);
     if (!r) return;
     r.overheadPct = pct;
-    updateRow(sb, 'roles', { id }, { overhead_pct: pct });
+    void w()?.updateRole(id, { overheadPct: pct });
     bump();
   }, [sb, store, bump]);
   const addOverhead = useCallback((staffId: string, start: string, end: string, pct: number, note: string) => {
     if (!staffId || !start || !end) return;
     const id = crypto.randomUUID();
     store.overhead.push({ id, staffId, start, end, pct, note });
-    insertRow(sb, 'overhead', { id, staff_id: staffId, start_date: start, end_date: end, pct, note });
+    void w()?.putSetting('overhead', store.overhead);
     bump();
   }, [sb, store, bump]);
   const removeOverhead = useCallback((id: string) => {
     store.overhead = store.overhead.filter((o) => o.id !== id);
-    deleteRow(sb, 'overhead', { id });
+    void w()?.putSetting('overhead', store.overhead);
     bump();
   }, [sb, store, bump]);
 
@@ -762,7 +750,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!name || !nodes.length) return;
     const tpl = { id: crypto.randomUUID(), name, phases: [], kind: 'schedule' as const, nodes };
     store.templates.push(tpl);
-    insertRow(sb, 'phase_templates', { name, kind: 'schedule', nodes, phases: [] });
+    void w()?.putSetting('templates', store.templates.filter((t) => !t.readonly));
     setTemplatePreview(null);
     bump();
   }, [sb, store, bump]);
@@ -779,28 +767,30 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // ---- phase config (workflow_phases) ----
   const renamePhase = useCallback((idx: number, v: string) => {
     store.phases[idx].name = v;
-    updateRow(sb, 'workflow_phases', { key: store.phases[idx].key }, { name: v });
+    void w()?.renameModuleType(store.phases[idx].key, v);
     bump();
   }, [sb, store, bump]);
   const setPhaseWeight = useCallback((idx: number, v: string) => {
     const n = Number(v);
     if (!isNaN(n) && n > 0) {
       store.phases[idx].w = n / 100;
-      updateRow(sb, 'workflow_phases', { key: store.phases[idx].key }, { weight: n / 100 });
+      void w()?.putSetting('phaseConfig', phaseConfigOf(store));
     }
     bump();
   }, [sb, store, bump]);
   const removePhase = useCallback((idx: number) => {
     if (store.phases.length <= 1) return;
     const removed = store.phases.splice(idx, 1)[0];
-    deleteRow(sb, 'workflow_phases', { key: removed.key });
+    void w()?.removeModuleType(removed.key);
     bump();
   }, [sb, store, bump]);
   const addPhase = useCallback((key: string, name: string) => {
     if (!name) return;
-    const k = (key || name.slice(0, 3)).toUpperCase().replace(/\s/g, '');
-    store.phases.push({ key: k, name, w: 0.15 });
-    insertRow(sb, 'workflow_phases', { key: k, name, weight: 0.15, sort: store.phases.length });
+    const ph = { key: crypto.randomUUID(), name, w: 0.15 };
+    store.phases.push(ph);
+    void w()?.addModuleType(name, store.phases.length).then((id) => {
+      if (id) { ph.key = id; void w()?.putSetting('phaseConfig', phaseConfigOf(store)); }
+    });
     bump();
   }, [sb, store, bump]);
   const applyTemplate = useCallback((id: string) => {
@@ -814,20 +804,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!name) return;
     const tpl = { id: crypto.randomUUID(), name, phases: store.phases.map((p) => ({ ...p })) };
     store.templates.push(tpl);
-    insertRow(sb, 'phase_templates', { name: tpl.name, phases: tpl.phases });
+    void w()?.putSetting('templates', store.templates.filter((t) => !t.readonly));
     bump();
   }, [sb, store, bump]);
 
   const setBillableHours = useCallback((n: number) => {
     if (!n || n <= 0) return;
     store.billableHoursPerWeek = n;
-    if (sb) sb.from('settings').upsert({ key: 'billable_hours_per_week', value: n }).then(() => {}, () => {});
+    void w()?.putSetting('billable', n);
     bump();
   }, [sb, store, bump]);
 
   const value: StoreContextValue = useMemo(
     () => ({
-      store, loading, source, currentUser: DEMO_USER, isAdmin,
+      store, loading, source, currentUser, isAdmin,
       toasts, pushToast, undoToast, closeToast,
       modal, form, importPreview, importing, importError,
       setForm, openModal, closeModal, openNewProject, openEditProject, openNewStaff, openEditStaff,
@@ -844,7 +834,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       tick, // in-place store mutations bump this so consumers re-render immediately
-      store, loading, source, isAdmin, toasts, pushToast, undoToast, closeToast,
+      store, loading, source, currentUser, isAdmin, toasts, pushToast, undoToast, closeToast,
       modal, form, importPreview, importing, importError,
       setForm, openModal, closeModal, openNewProject, openEditProject, openNewStaff, openEditStaff,
       importSchedule, clearImport, submitProject, submitStaff, deleteStaff, deleteProject, toggleWorkItem, deleteWorkItem,
