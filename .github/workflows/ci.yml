@@ -1,0 +1,67 @@
+# Integración continua de ATLAS
+#  - check: tipos y build de Next.js en cada push y pull request.
+#  - migrations-plan: en pull requests, lista qué migraciones se aplicarían (no cambia nada).
+#  - migrations-apply: al llegar a main, aplica las migraciones nuevas a producción.
+# Secretos necesarios (GitHub → Settings → Secrets and variables → Actions):
+#  - SUPABASE_DB_URL: cadena de conexión del pooler en modo sesión (Supabase → Connect → Session pooler).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Tipos
+        run: npx tsc --noEmit --noUnusedLocals
+      - name: Build
+        run: npx next build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder
+
+  migrations-plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Migraciones pendientes (simulación)
+        if: env.SUPABASE_DB_URL != ''
+        run: supabase db push --dry-run --db-url "$SUPABASE_DB_URL"
+
+  migrations-apply:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+    concurrency:
+      group: supabase-migrations
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Aplicar migraciones nuevas
+        if: env.SUPABASE_DB_URL != ''
+        run: supabase db push --db-url "$SUPABASE_DB_URL"

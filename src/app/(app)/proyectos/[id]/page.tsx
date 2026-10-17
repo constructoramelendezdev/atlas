@@ -73,7 +73,7 @@ export default function ProjectPage() {
       </header>
 
       {tab === 'home' && (() => {
-        const home = data.dashboards.find((b) => b.project_id === project.id) || data.dashboards.find((b) => b.scope === 'project');
+        const home = data.dashboards.find((b) => b.project_id === project.id) || data.dashboards.find((b) => b.scope === 'project' && !b.project_id);
         return home ? <Board key={home.id} dashboard={home} projectId={project.id} embedded /> : <Empty title="No hay tablero de inicio de proyecto" />;
       })()}
       {tab === 'items' && (

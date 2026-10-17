@@ -126,7 +126,7 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
   const myRole = data?.me ? data.members.get(data.me.id)?.role : undefined;
   const project = projectId ? data?.projects.find((p) => p.id === projectId) : undefined;
   const isLead = !!data?.me && !!project && project.lead_id === data.me.id;
-  const isTemplate = dashboard.scope === 'project';
+  const isTemplate = dashboard.scope === 'project' && !dashboard.project_id;
   const canEdit = myRole === 'admin' || (!isTemplate && !!data?.me && (dashboard.owner_id === data.me.id || (!!dashboard.project_id && isLead)));
   const canFork = !!projectId && isTemplate && (myRole === 'admin' || isLead || myRole === 'member');
 
@@ -252,7 +252,10 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
     if (!sb || !data.me || !projectId) { toast('Tu cuenta no está enlazada a una persona.'); return; }
     const pm = sb.schema('pm');
     const id = crypto.randomUUID();
-    const { error } = await pm.from('dashboards').insert({ id, workspace_id: data.wsId, owner_id: data.me.id, name: `Inicio · ${project?.name ?? 'proyecto'}`, is_shared: true, project_id: projectId });
+    const row = { id, workspace_id: data.wsId, owner_id: data.me.id, name: `Inicio · ${project?.name ?? 'proyecto'}`, is_shared: true, project_id: projectId };
+    // scope='project' requiere el script 03 (índice nuevo); si aún no se corrió, se guarda como antes.
+    let { error } = await pm.from('dashboards').insert({ ...row, scope: 'project' });
+    if (error?.code === '23505') ({ error } = await pm.from('dashboards').insert(row));
     if (error) { toast(`No se pudo crear el tablero del proyecto: ${error.message}`); return; }
     const rows = widgets.map((w) => ({ dashboard_id: id, type: w.type, title: w.title, config: w.config, position: w.position, width: w.width, x: w.x, y: w.y, w: w.w, h: w.h }));
     if (rows.length) await pm.from('dashboard_widgets').insert(rows);
@@ -377,7 +380,7 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
             ) : (
               <div className="pm-pp">
                 <h3>Tablero</h3>
-                {dashboard.scope === 'project' ? (
+                {isTemplate ? (
                   <p className="pm-help">Este diseño es el inicio de todos los proyectos. Cada proyecto ve sus propios datos.</p>
                 ) : (
                   <>

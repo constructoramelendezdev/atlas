@@ -1,0 +1,6 @@
+# Configuración mínima para el CLI de Supabase (CI y desarrollo local).
+# La base de producción se indica con --db-url desde el secreto SUPABASE_DB_URL.
+project_id = "atlas"
+
+[db]
+major_version = 17
