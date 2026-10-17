@@ -45,7 +45,7 @@ export function GeneralSettings() {
   const [hol, setHol] = useState<{ day: string; name: string | null }[]>([]);
   const [newDom, setNewDom] = useState('');
   const [nd, setNd] = useState<{ day: string | null; name: string }>({ day: null, name: '' });
-  const pm = sb?.schema('pm');
+  const pm = useMemo(() => sb?.schema('pm'), [sb]);
   const load = useCallback(async () => {
     if (!pm || !data) return;
     const [s, c] = await Promise.all([
@@ -141,7 +141,7 @@ export function RolesSettings() {
   const { data, sb, toast } = pmc;
   const [rows, setRows] = useState<{ id: string; name: string; sort_order: number; active: boolean }[]>([]);
   const [nn, setNn] = useState('');
-  const pm = sb?.schema('pm');
+  const pm = useMemo(() => sb?.schema('pm'), [sb]);
   const load = useCallback(async () => {
     if (!pm || !data) return;
     const r = await pm.from('roles').select('id,name,sort_order,active').eq('workspace_id', data.wsId).order('sort_order');
@@ -323,11 +323,11 @@ export function FactorSettings() {
   const pmc = usePm();
   const { data, sb, toast } = pmc;
   const [rows, setRows] = useState<Cal[] | null>(null);
-  const pm = sb?.schema('pm');
+  const pm = useMemo(() => sb?.schema('pm'), [sb]);
   const load = useCallback(async () => {
     if (!pm) return;
     const r = await pm.from('v_factor_calibration').select('factor_id,dimension,complexity_level,segment_id,factor,is_calibrated,samples,median_ratio,suggested');
-    setRows((r.data as Cal[]) || []);
+    setRows(((r.data || []) as Cal[]).map((x) => ({ ...x, samples: Number(x.samples) || 0 })));
   }, [pm]);
   useEffect(() => { void load(); }, [load]);
   const seg = useMemo(() => new Map((data?.lookups || []).map((l) => [l.id, l.name])), [data]);
@@ -341,7 +341,7 @@ export function FactorSettings() {
     ? `Complejidad ${r.complexity_level}${data.complexity.find((c) => c.level === r.complexity_level)?.name ? ` · ${data.complexity.find((c) => c.level === r.complexity_level)!.name}` : ''}`
     : `Segmento ${seg.get(r.segment_id || '') || '—'}`;
   const sorted = (rows || []).slice().sort((a, b) => a.dimension.localeCompare(b.dimension) || (a.complexity_level ?? 0) - (b.complexity_level ?? 0) || label(a).localeCompare(label(b)));
-  const totalSamples = sorted.reduce((s, r) => s + r.samples, 0);
+  const totalSamples = sorted.filter((r) => r.dimension === 'complexity').reduce((s, r) => s + r.samples, 0);
   const noCx = data.projects.filter((p) => p.complexity_level == null).length;
 
   return (

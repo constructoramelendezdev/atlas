@@ -91,7 +91,7 @@ export function Tag({ base = '#6E6D68', children, title }: { base?: string; chil
 }
 
 export function FilterChips<K extends string>({ options, value, onChange, label }: {
-  options: { key: K; label: string; count: number; dot?: string }[];
+  options: { key: K; label: string; count?: number; dot?: string }[];
   value: K; onChange: (k: K) => void; label: string;
 }) {
   return (
@@ -100,7 +100,7 @@ export function FilterChips<K extends string>({ options, value, onChange, label 
         <button key={o.key} type="button" className="pm-chip" aria-pressed={value === o.key} onClick={() => onChange(o.key)}>
           {o.dot && <span className="dot" style={{ background: o.dot }} />}
           {o.label}
-          <span className="n">{o.count}</span>
+          {o.count != null && <span className="n">{o.count}</span>}
         </button>
       ))}
     </div>

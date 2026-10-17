@@ -12,6 +12,7 @@ import { ItemPanel } from '@/components/pm/project/ItemPanel';
 import { Details } from '@/components/pm/project/Details';
 import { NewModule } from '@/components/pm/project/NewModule';
 import { BulkBar, makeOps } from '@/components/pm/project/ItemOps';
+import { Versions } from '@/components/pm/project/Versions';
 import type { ItemFilter } from '@/components/pm/project/shared';
 
 type Tab = 'home' | 'items' | 'timeline' | 'versions' | 'details';
@@ -60,7 +61,7 @@ export default function ProjectPage() {
         <button type="button" className="mono pm-idchip" title="Cambiar el prefijo de los códigos" onClick={() => { setTab('details'); setTimeout(() => document.getElementById('p-ident')?.focus(), 50); }}>{project.identifier}</button>
         <Pill base={GROUP_COLOR[L.groupOf(project.state_id)]}><StateIcon group={L.groupOf(project.state_id)} size={12} />{L.state.get(project.state_id)?.name}</Pill>
         <div role="tablist" aria-label="Vistas del proyecto" className="pm-chips" style={{ marginLeft: 8 }}>
-          {([['home', 'Inicio'], ['items', 'Ítems'], ['timeline', 'Cronograma'], ['details', 'Detalles']] as [Tab, string][]).map(([k, label]) => (
+          {([['home', 'Inicio'], ['items', 'Ítems'], ['timeline', 'Cronograma'], ['versions', 'Versiones'], ['details', 'Detalles']] as [Tab, string][]).map(([k, label]) => (
             <button key={k} type="button" role="tab" className="pm-chip" aria-selected={tab === k} aria-pressed={tab === k} onClick={() => setTab(k)}>{label}</button>
           ))}
         </div>
@@ -109,6 +110,7 @@ export default function ProjectPage() {
         </div>
       )}
       {tab === 'timeline' && <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}><GanttView projectId={project.id} /></div>}
+      {tab === 'versions' && <Versions project={project} modules={modules} items={items} pmc={pmc} L={L} />}
       {tab === 'details' && <Details project={project} pmc={pmc} L={L} />}
       {newModule && <NewModule project={project} modules={modules} pmc={pmc} L={L} onClose={() => setNewModule(false)} />}
     </>

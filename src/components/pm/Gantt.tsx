@@ -237,7 +237,7 @@ export default function GanttView({ projectId }: { projectId?: string }) {
         <Select label="Color por" value={v.color} onChange={(c) => set({ color: c })} options={textFields.map((f) => ({ value: f.key, label: f.label }))} />
         <Select<Scale> label="Escala" value={v.scale} onChange={(sc) => set({ scale: sc })}
           options={[{ value: 'week', label: 'Semanas' }, { value: 'month', label: 'Meses' }, { value: 'quarter', label: 'Trimestres' }]} />
-        <label className="pm-check" style={{ alignSelf: 'end', height: 30 }}><input type="checkbox" checked={v.hideDone} onChange={(e) => set({ hideDone: e.target.checked })} />Ocultar terminados</label>
+        <label className="pm-check" style={{ alignSelf: 'center' }}><input type="checkbox" checked={v.hideDone} onChange={(e) => set({ hideDone: e.target.checked })} />Ocultar terminados</label>
         {tree && (
           <>
             <button type="button" className="pm-btn" style={{ alignSelf: 'end' }} onClick={() => setClosedRows(new Set())}>Expandir todo</button>
