@@ -9,6 +9,7 @@ import {
 } from '@/lib/pm/data';
 import { Avatar, Empty, Field, FilterChips, GROUP_COLOR, Icon, Modal, Pill, StateIcon, Tag, Th } from '@/components/pm/ui';
 import { Select } from '@/components/pm/Select';
+import { FavStar } from '@/components/pm/Social';
 
 type View = 'active' | 'paused' | 'done' | 'all';
 type Col = 'name' | 'state' | 'stage' | 'progress' | 'lead' | 'segment' | 'complexity' | 'due' | 'items';
@@ -161,6 +162,7 @@ function Portfolio() {
                         <div className="cell">
                           <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-3)', width: 44, flex: 'none' }}>{p.identifier}</span>
                           <Link href={`/proyectos/${p.id}`} className="truncate" style={{ fontWeight: 500 }} onClick={(e) => e.stopPropagation()}>{p.name}</Link>
+                          <span style={{ marginLeft: 'auto', flex: 'none' }}><FavStar entity="project" id={p.id} label={p.name} size={13} /></span>
                         </div>
                       </td>
                       <td><div className="cell"><Pill base={GROUP_COLOR[g]}><StateIcon group={g} size={12} />{st?.name}</Pill></div></td>

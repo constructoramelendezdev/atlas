@@ -17,6 +17,7 @@ import QueryViz from './QueryViz';
 import { Field, Icon, Modal } from './ui';
 import { Select } from './Select';
 import { DateField } from './DateField';
+import { FavStar } from './Social';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const N = 48, GAP = 6, PAD = 8, MIN = 3;
@@ -304,6 +305,7 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
             ))}
             <button type="button" className="pm-tab add" aria-label="Nuevo tablero" title="Nuevo tablero" onClick={() => setNewBoard(true)}>+</button>
           </nav>
+          <FavStar entity="dashboard" id={dashboard.id} label={dashboard.name} />
           {tools}
         </header>
       ) : (

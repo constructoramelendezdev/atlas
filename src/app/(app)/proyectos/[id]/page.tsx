@@ -12,6 +12,7 @@ import { ItemPanel } from '@/components/pm/project/ItemPanel';
 import { Details } from '@/components/pm/project/Details';
 import { NewModule } from '@/components/pm/project/NewModule';
 import { BulkBar, makeOps } from '@/components/pm/project/ItemOps';
+import { FavStar } from '@/components/pm/Social';
 import { Versions } from '@/components/pm/project/Versions';
 import type { ItemFilter } from '@/components/pm/project/shared';
 
@@ -58,6 +59,7 @@ export default function ProjectPage() {
         <Link href="/proyectos" className="pm-crumb">Proyectos</Link>
         <span aria-hidden="true" style={{ color: 'var(--line-strong)' }}>›</span>
         <h1 className="truncate" style={{ maxWidth: 360 }}>{project.name}</h1>
+        <FavStar entity="project" id={project.id} label={project.name} />
         <button type="button" className="mono pm-idchip" title="Cambiar el prefijo de los códigos" onClick={() => { setTab('details'); setTimeout(() => document.getElementById('p-ident')?.focus(), 50); }}>{project.identifier}</button>
         <Pill base={GROUP_COLOR[L.groupOf(project.state_id)]}><StateIcon group={L.groupOf(project.state_id)} size={12} />{L.state.get(project.state_id)?.name}</Pill>
         <div role="tablist" aria-label="Vistas del proyecto" className="pm-chips" style={{ marginLeft: 8 }}>

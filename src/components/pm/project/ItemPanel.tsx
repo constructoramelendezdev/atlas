@@ -5,10 +5,13 @@ import { Avatar, Field, Icon, PRIORITY_LABEL, PriorityIcon, StateIcon } from '@/
 import { CLASS_LABEL, variance, type Lk, type Pm } from './shared';
 import { Select } from '../Select';
 import { DateField } from '../DateField';
+import { Comments, FavStar, History } from '../Social';
+import { useState } from 'react';
 
 // ---------------------------------------------------------------------------
 export function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkItem; project: Project; modules: Module[]; pmc: Pm; L: Lk; onClose: () => void }) {
   const { data, mutate, toast } = pmc;
+  const [tab, setTab] = useState<'comments' | 'history'>('comments');
   if (!data) return null;
   const mod = modules.find((m) => m.id === w.module_id);
   const deliv = data.deliverables.get(w.id);
@@ -48,7 +51,8 @@ export function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkIte
     <aside className="pm-panel" aria-label="Detalle del ítem" style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>{project.identifier}-{w.sequence_id} · {CLASS_LABEL[w.class] || w.class}</span>
-        <button type="button" className="pm-icon-btn" style={{ marginLeft: 'auto' }} aria-label="Eliminar ítem" title="Eliminar ítem" onClick={remove}>
+        <span style={{ marginLeft: 'auto' }}><FavStar entity="work_item" id={w.id} label={`${project.identifier}-${w.sequence_id}`} /></span>
+        <button type="button" className="pm-icon-btn" aria-label="Eliminar ítem" title="Eliminar ítem" onClick={remove}>
           <Icon d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
         </button>
         <button type="button" className="pm-icon-btn" aria-label="Cerrar detalle" onClick={onClose}><Icon d="M4 4l8 8M12 4l-8 8" /></button>
@@ -169,6 +173,13 @@ export function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkIte
         </div>
       )}
       {mod && <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Etapa {L.moduleName(mod)} · {L.state.get(mod.state_id)?.name}</div>}
+      <div>
+        <div role="tablist" aria-label="Conversación e historial" className="pm-chips" style={{ marginBottom: 10 }}>
+          <button type="button" role="tab" className="pm-chip" aria-selected={tab === 'comments'} aria-pressed={tab === 'comments'} onClick={() => setTab('comments')}>Comentarios</button>
+          <button type="button" role="tab" className="pm-chip" aria-selected={tab === 'history'} aria-pressed={tab === 'history'} onClick={() => setTab('history')}>Historial</button>
+        </div>
+        {tab === 'comments' ? <Comments itemId={w.id} /> : <History itemId={w.id} />}
+      </div>
     </aside>
   );
 }

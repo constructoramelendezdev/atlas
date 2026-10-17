@@ -240,6 +240,12 @@ interface Ctx {
   rpc: (fn: string, args: Record<string, unknown>, errorLabel: string) => Promise<{ ok: boolean; data: any }>;
   /** Vuelve a leer fechas, updated_at y variación de los ítems de un proyecto (tras roll-ups de la base). */
   refreshProject: (projectId: string) => Promise<void>;
+  /** Marca o desmarca un favorito (proyecto, ítem o tablero) del usuario actual. */
+  toggleFavorite: (entity: 'project' | 'work_item' | 'dashboard', id: string) => Promise<void>;
+  /** Vuelve a leer las notificaciones (Bandeja). */
+  refreshNotifications: () => Promise<void>;
+  /** Marca notificaciones como leídas (true) o no leídas (false). */
+  markRead: (ids: string[], read: boolean) => Promise<void>;
 }
 
 const PmContext = createContext<Ctx | null>(null);
@@ -357,8 +363,41 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     return { ok: true, data: res };
   }, [sb, toast, reload, conflict]);
 
-  const value = useMemo(() => ({ data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject }),
-    [data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject]);
+  const toggleFavorite = useCallback<Ctx['toggleFavorite']>(async (entity, id) => {
+    const me = dataRef.current?.me; if (!sb || !me) return;
+    const key = `${entity}:${id}`;
+    const on = dataRef.current?.favorites.has(key);
+    setData((d) => { if (!d) return d; const f = new Set(d.favorites); if (on) f.delete(key); else f.add(key); return { ...d, favorites: f }; });
+    const pm = sb.schema('pm');
+    const { error: err } = on
+      ? await pm.from('favorites').delete().eq('person_id', me.id).eq('entity', entity).eq('entity_id', id)
+      : await pm.from('favorites').insert({ person_id: me.id, entity, entity_id: id });
+    if (err) { toast(`No se pudo actualizar favoritos: ${err.message}`); void reload(); }
+  }, [sb, toast, reload]);
+
+  const refreshNotifications = useCallback(async () => {
+    if (!sb) return;
+    const { data: rows } = await sb.schema('pm').from('notifications').select('id,kind,work_item_id,project_id,actor_id,comment_id,title,snippet,read_at,created_at').order('created_at', { ascending: false }).limit(300);
+    if (rows) setData((d) => (d ? { ...d, notifications: rows as Notification[] } : d));
+  }, [sb]);
+
+  const markRead = useCallback<Ctx['markRead']>(async (ids, read) => {
+    if (!sb || !ids.length) return;
+    const at = read ? new Date().toISOString() : null;
+    const set = new Set(ids);
+    setData((d) => (d ? { ...d, notifications: d.notifications.map((n) => (set.has(n.id) ? { ...n, read_at: at } : n)) } : d));
+    const { error: err } = await sb.schema('pm').from('notifications').update({ read_at: at }).in('id', ids);
+    if (err) toast(`No se pudo marcar: ${err.message}`);
+  }, [sb, toast]);
+
+  // La bandeja se refresca cada minuto mientras la pestaña está visible.
+  useEffect(() => {
+    const t = window.setInterval(() => { if (document.visibilityState === 'visible') void refreshNotifications(); }, 60000);
+    return () => window.clearInterval(t);
+  }, [refreshNotifications]);
+
+  const value = useMemo(() => ({ data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject, toggleFavorite, refreshNotifications, markRead }),
+    [data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject, toggleFavorite, refreshNotifications, markRead]);
   return <PmContext.Provider value={value}>{children}</PmContext.Provider>;
 }
 

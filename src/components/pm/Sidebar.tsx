@@ -101,6 +101,15 @@ export default function Sidebar() {
     };
   })();
   const me = data?.me;
+  const unread = (data?.notifications || []).filter((n) => !n.read_at).length;
+  const myOpen = data && me ? data.items.filter((w) => w.class !== 'epic' && (data.assignees.get(w.id) || []).includes(me.id)
+    && !['completed', 'cancelled'].includes(L.groupOf(w.state_id))).length : undefined;
+  const favs = data ? [...data.favorites].flatMap((k) => {
+    const [entity, id] = k.split(':');
+    if (entity === 'project') { const p = data.projects.find((x) => x.id === id); return p ? [{ href: `/proyectos/${p.id}`, label: p.name }] : []; }
+    if (entity === 'dashboard') { const b = data.dashboards.find((x) => x.id === id); return b ? [{ href: `/tablero/${b.id}`, label: b.name }] : []; }
+    return [];
+  }).slice(0, 8) : [];
   const boardIcon = <span aria-hidden="true" style={{ width: 16, display: 'inline-flex', justifyContent: 'center', color: 'var(--ink-3)' }}>▦</span>;
 
   return (
@@ -131,6 +140,30 @@ export default function Sidebar() {
           {ICONS.home}
           <span className="pm-nav-text" style={{ fontWeight: 600 }}>Tablero general</span>
         </Link>
+
+        {([
+          ['/bandeja', 'Bandeja', 'M2.5 9.5 4 3.5h8l1.5 6M2.5 9.5V13h11V9.5M2.5 9.5h3l.8 1.5h3.4l.8-1.5h3', unread],
+          ['/mis-tareas', 'Mis tareas', 'M3 4.5l1.2 1.2L6.5 3.4M3 10l1.2 1.2 2.3-2.3M8.5 4.5h5M8.5 10h5', myOpen],
+          ['/calendario', 'Calendario', 'M2.5 4h11v9.5h-11zM2.5 7h11M5.5 2.5v2.5M10.5 2.5v2.5', undefined],
+          ['/actividad', 'Actividad', 'M1.5 8h3l1.8-4.5 3.4 9 1.8-4.5h3', undefined],
+        ] as [string, string, string, number | undefined][]).map(([href, label, d, n]) => (
+          <Link key={href} href={href} className={`pm-nav ${path === href ? 'is-active' : ''}`} title={label}>
+            {!collapsed && <span style={{ width: 16 }} />}
+            <Icon size={15} d={d} />
+            <span className="pm-nav-text" style={{ fontWeight: 500 }}>{label}</span>
+            {!!n && <span className={`count ${href === '/bandeja' ? 'is-badge' : ''}`}>{n}</span>}
+          </Link>
+        ))}
+        <Link href="/favoritos" className={`pm-nav ${path === '/favoritos' ? 'is-active' : ''}`} title="Favoritos">
+          {!collapsed && <span style={{ width: 16 }} />}
+          <Icon size={15} d="M8 1.8l1.9 3.9 4.2.6-3.05 3 .72 4.2L8 11.5l-3.77 2 .72-4.2-3.05-3 4.2-.6z" />
+          <span className="pm-nav-text" style={{ fontWeight: 500 }}>Favoritos</span>
+        </Link>
+        {!collapsed && favs.length > 0 && (
+          <div className="pm-tree" role="group" aria-label="Favoritos">
+            {favs.map((f) => <Item key={f.href} href={f.href} label={f.label} active={false} icon={<span aria-hidden="true" style={{ width: 16, textAlign: 'center', color: '#B7791F', fontSize: 10 }}>★</span>} />)}
+          </div>
+        )}
 
         <div className="pm-side-label">Espacio de trabajo</div>
 
