@@ -246,17 +246,12 @@ export default function Settings({ section: controlled }: { section?: SettingsSe
 
       {section === 'roles' && (
       <div style={{ background: '#fff', border: '1px solid #E7E5E0', borderRadius: 14, padding: 20, marginBottom: 18 }}>
-        <div style={{ fontSize: 14, fontWeight: 700 }}>Configuración por rol</div>
-        <div style={{ fontSize: 12, color: '#9a958e', marginTop: 2, marginBottom: 14 }}>Renombra roles, define el <b>overhead</b> por defecto (tiempo no facturable: reuniones, admin) y las horas semanales por fase.</div>
+        <div style={{ fontSize: 14, fontWeight: 700 }}>Roles</div>
+        <div style={{ fontSize: 12, color: '#9a958e', marginTop: 2, marginBottom: 14 }}>Catálogo de roles del equipo. Se usa en el rol de cada persona y en las tareas de las plantillas.</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
           {store.roles.map((r) => (
             <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 6, border: '1px solid #E7E5E0', borderRadius: 8, padding: '4px 4px 4px 8px' }}>
               <input value={r.name} onChange={(e) => renameRole(r.id, e.target.value)} style={{ border: 'none', outline: 'none', fontSize: 12.5, fontWeight: 600, width: Math.max(80, r.name.length * 7) }} />
-              <span title="Overhead por defecto (no facturable)" style={{ display: 'inline-flex', alignItems: 'center', gap: 2, borderLeft: '1px solid #ECEAE5', paddingLeft: 6 }}>
-                <input defaultValue={r.overheadPct} onBlur={(e) => setRoleOverhead(r.id, Number(e.target.value) || 0)} type="number" className="mono" title="Overhead por defecto %"
-                  style={{ width: 38, height: 24, border: '1px solid #E2E0DB', borderRadius: 6, textAlign: 'center', fontSize: 11 }} />
-                <span style={{ fontSize: 10.5, color: '#a39e97' }}>% oh</span>
-              </span>
               <button onClick={() => { if (confirm(`¿Eliminar el rol "${r.name}"?`)) deleteRole(r.id); }} title="Eliminar rol" style={{ width: 22, height: 22, border: 'none', borderRadius: 6, background: '#F4F2ED', color: '#C0392B', cursor: 'pointer', fontSize: 10 }}>✕</button>
             </div>
           ))}
@@ -264,31 +259,6 @@ export default function Settings({ section: controlled }: { section?: SettingsSe
             <input value={newRole} onChange={(e) => setNewRole(e.target.value)} placeholder="Nuevo rol" style={{ height: 32, border: '1px solid #E2E0DB', borderRadius: 8, padding: '0 10px', fontSize: 12.5 }} />
             <button onClick={() => { addRole(newRole); setNewRole(''); }} style={{ ...applyBtn, borderColor: ACCENT, color: ACCENT }}>+ Rol</button>
           </div>
-        </div>
-        {/* matrix */}
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ borderCollapse: 'collapse', fontSize: 12 }}>
-            <thead>
-              <tr>
-                <th style={{ textAlign: 'left', padding: '6px 10px', color: '#9a958e', fontWeight: 600, borderBottom: '1px solid #ECEAE5' }}>Rol \ Fase</th>
-                {store.phases.map((ph) => (<th key={ph.key} style={{ padding: '6px 8px', color: '#9a958e', fontWeight: 600, borderBottom: '1px solid #ECEAE5', whiteSpace: 'nowrap' }}>{ph.name}</th>))}
-              </tr>
-            </thead>
-            <tbody>
-              {store.roles.map((r) => (
-                <tr key={r.id}>
-                  <td style={{ padding: '4px 10px', fontWeight: 600, whiteSpace: 'nowrap' }}>{r.name}</td>
-                  {store.phases.map((ph) => (
-                    <td key={ph.key} style={{ padding: '4px 6px' }}>
-                      <input defaultValue={rphOf(r.name, ph.key)} onBlur={(e) => setRolePhaseHours(r.name, ph.key, Number(e.target.value) || 0)}
-                        type="number" className="mono" placeholder="0"
-                        style={{ width: 48, height: 30, border: '1px solid #E2E0DB', borderRadius: 6, textAlign: 'center', fontSize: 12 }} />
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
         </div>
       </div>
 

@@ -465,6 +465,20 @@ function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkItem; proj
       </div>
 
       <dl className="pm-props">
+        <dt>Tipo</dt>
+        <dd>
+          <select className="pm-select" aria-label="Tipo" value={data.itemTypes.find((t) => t.class === w.class)?.id || ''} onChange={(e) => {
+            const t = data.itemTypes.find((x) => x.id === e.target.value); if (!t || !pmc.sb) return;
+            if (w.class === 'deliverable' && t.class !== 'deliverable' && (deliv?.committed_due || deliv?.sheets_planned)) {
+              if (!window.confirm('Al dejar de ser Entregable se pierden la fecha planillada y el conteo de planos. ¿Continuar?')) return;
+            }
+            void pmc.sb.schema('pm').rpc('set_item_type', { p_item: w.id, p_type: t.id }).then(({ error }) => {
+              if (error) toast(`No se pudo cambiar el tipo: ${error.message}`); else { toast(`Ahora es ${t.name}`); void pmc.reload(); }
+            });
+          }}>
+            {data.itemTypes.filter((t) => t.class !== 'epic' || w.class === 'epic').map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </dd>
         <dt>Estado</dt>
         <dd style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <StateIcon group={L.groupOf(w.state_id)} />
@@ -636,6 +650,7 @@ function Details({ project, pmc, L }: { project: Project; pmc: Pm; L: Lk }) {
         <Field label="Nota de complejidad"><input className="pm-input" defaultValue={project.complexity_note || ''} onBlur={(e) => { const v = e.target.value.trim() || null; if (v !== project.complexity_note) void upd({ complexity_note: v }); }} /></Field>
         <Field label="Descripción"><textarea className="pm-input" rows={4} defaultValue={project.description || ''} onBlur={(e) => { const v = e.target.value.trim() || null; if (v !== project.description) void upd({ description: v }); }} /></Field>
         <div style={{ fontSize: 12, color: 'var(--ink-3)' }}>La complejidad y el segmento ajustan la duración estándar de las tareas al aplicar plantillas de etapa.</div>
+        <RenumberCard project={project} pmc={pmc} />
         <div><button type="button" className="pm-btn" style={{ color: 'var(--red)' }} onClick={archive}>Eliminar proyecto</button></div>
       </div>
     </div>
@@ -913,5 +928,42 @@ function FactorModal({ m, project, pmc, L, onClose }: { m: Module; project: Proj
         </div>
       </div>
     </Modal>
+  );
+}
+
+function RenumberCard({ project, pmc }: { project: Project; pmc: Pm }) {
+  const { data, sb, toast, reload } = pmc;
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!data) return null;
+  const live = data.items.filter((w) => w.project_id === project.id);
+  const max = Math.max(0, ...live.map((w) => w.sequence_id));
+  const run = async () => {
+    if (!sb) return;
+    setBusy(true);
+    const { data: n, error } = await sb.schema('pm').rpc('renumber_project', { p_project: project.id });
+    setBusy(false); setConfirm(false);
+    if (error) { toast(`No se pudo renumerar: ${error.message}`); return; }
+    toast(`Códigos renumerados: ${project.identifier}-1 a ${project.identifier}-${n}`);
+    await reload();
+  };
+  return (
+    <div className="pm-card" style={{ display: 'grid', gap: 8 }}>
+      <b style={{ fontSize: 13 }}>Códigos de los ítems</b>
+      <span className="pm-help">
+        Hay {live.length} ítems y el código más alto es {project.identifier}-{max}. Los números no se reutilizan: los saltos vienen de ítems y etapas eliminados.
+        Renumerar los deja de {project.identifier}-1 a {project.identifier}-{live.length} en el orden de la lista. Hazlo solo antes de que los códigos se usen en correos, planos o actas: después rompería esas referencias.
+      </span>
+      <div><button type="button" className="pm-btn" disabled={live.length === max} onClick={() => setConfirm(true)}>Renumerar códigos…</button></div>
+      {confirm && (
+        <Modal title="Renumerar códigos" onClose={() => setConfirm(false)}>
+          <p style={{ margin: '0 0 14px', color: 'var(--ink-2)' }}>Todos los ítems de {project.name} cambiarán de código. Esta acción no se puede deshacer desde la app.</p>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button type="button" className="pm-btn" onClick={() => setConfirm(false)}>Cancelar</button>
+            <button type="button" className="pm-btn primary" disabled={busy} onClick={() => void run()}>{busy ? 'Renumerando…' : 'Renumerar'}</button>
+          </div>
+        </Modal>
+      )}
+    </div>
   );
 }

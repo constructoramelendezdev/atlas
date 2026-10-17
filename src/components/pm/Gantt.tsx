@@ -73,6 +73,7 @@ export default function GanttView({ projectId }: { projectId?: string }) {
   const [active, setActive] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [closed, setClosed] = useState<Set<string>>(new Set());
+  const [closedRows, setClosedRows] = useState<Set<string>>(new Set());
   const [tip, setTip] = useState<{ x: number; y: number; r: Row } | null>(null);
 
   const loadViews = useCallback(async () => {
@@ -117,6 +118,7 @@ export default function GanttView({ projectId }: { projectId?: string }) {
   // grupos
   const tree = v.group === TREE && v.level === 'items';
   const depthOf = new Map<string, number>();
+  const hasKids = new Set<string>();
   const nat = v.group && !tree ? naturalOrder(data, v.group) : null;
   const groups = new Map<string, Row[]>();
   if (tree) {
@@ -132,9 +134,11 @@ export default function GanttView({ projectId }: { projectId?: string }) {
     const roots = (byParent.get(null) || []).slice().sort((a, b) => mOrder(its.get(a)?.module_id) - mOrder(its.get(b)?.module_id));
     const walk = (id: string, depth: number) => {
       const r = rowOf.get(id)!; depthOf.set(id, depth);
+      const kids = byParent.get(id) || [];
+      if (kids.length) hasKids.add(id);
       const g = String(r.module ?? 'Sin etapa');
-      if (r.start || r.target) groups.set(g, [...(groups.get(g) || []), r]);
-      (byParent.get(id) || []).forEach((k) => walk(k, depth + 1));
+      if (r.start || r.target || kids.length) groups.set(g, [...(groups.get(g) || []), r]);
+      if (!closedRows.has(id)) kids.forEach((k) => walk(k, depth + 1));
     };
     roots.forEach((id) => walk(id, 0));
   } else dated.forEach((r) => {
@@ -247,6 +251,12 @@ export default function GanttView({ projectId }: { projectId?: string }) {
           </select>
         </label>
         <label className="pm-check" style={{ alignSelf: 'end', height: 30 }}><input type="checkbox" checked={v.hideDone} onChange={(e) => set({ hideDone: e.target.checked })} />Ocultar terminados</label>
+        {tree && (
+          <>
+            <button type="button" className="pm-btn" style={{ alignSelf: 'end' }} onClick={() => setClosedRows(new Set())}>Expandir todo</button>
+            <button type="button" className="pm-btn" style={{ alignSelf: 'end' }} onClick={() => setClosedRows(new Set(data.items.filter((w) => data.items.some((k) => k.parent_id === w.id)).map((w) => w.id)))}>Contraer todo</button>
+          </>
+        )}
         <button type="button" className="pm-btn" style={{ alignSelf: 'end' }} onClick={() => { const el = document.getElementById('g-scroll'); if (el) el.scrollLeft = Math.max(0, xOf(today) - 200); }}>Hoy</button>
       </div>
       <RuleBar level={v.level} rules={v.rules} logic={v.logic} rows={v.level === 'stages' ? stageRows(data, projectId) : buildRows(data, srcOf(v.level), projectId)}
@@ -283,15 +293,21 @@ export default function GanttView({ projectId }: { projectId?: string }) {
                   )}
                   {!isClosed && rs.map((r) => {
                     const s = r.start || r.target; const e = r.target || r.start;
-                    const x0 = xOf(s); const x1 = xOf(e) + px;
-                    const milestone = s === e && v.level === 'items';
+                    const x0 = s ? xOf(s) : 0; const x1 = e ? xOf(e) + px : 0;
+                    const milestone = !!s && s === e && v.level === 'items' && r.class !== 'Capítulo';
                     return (
                       <div key={`${g}-${r._id}`} className="pm-g-row" style={{ width: 300 + W }}>
                         <div className="pm-g-label" style={{ paddingLeft: 16 + (depthOf.get(r._id) || 0) * 14 }}>
-                          <Link href={r._href || '#'} className="truncate" title={r.title} style={{ fontWeight: r.class === 'Capítulo' ? 600 : undefined }}>{r.title}</Link>
+                          {tree && (hasKids.has(r._id) ? (
+                            <button type="button" className={`pm-twisty ${closedRows.has(r._id) ? '' : 'is-open'}`} aria-expanded={!closedRows.has(r._id)} aria-label={`${closedRows.has(r._id) ? 'Desplegar' : 'Plegar'} ${r.title}`}
+                              onClick={() => setClosedRows((x) => { const n = new Set(x); if (n.has(r._id)) n.delete(r._id); else n.add(r._id); return n; })} style={{ marginRight: 4 }}>
+                              <Icon d="M6 4l4 4-4 4" size={11} sw={1.8} />
+                            </button>
+                          ) : <span style={{ width: 20, flex: 'none' }} />)}
+                          <Link href={r._href || '#'} className="truncate" title={r.title} style={{ fontWeight: r.class === 'Capítulo' || hasKids.has(r._id) ? 600 : undefined }}>{r.title}</Link>
                         </div>
                         <div style={{ position: 'relative', width: W, height: 30 }}>
-                          {milestone ? (
+                          {!s ? null : milestone ? (
                             <Link href={r._href || '#'} className="pm-g-ms" style={{ left: x0 - 6, background: colorOf(r) }} aria-label={`${r.title}, ${fmtDate(s)}`}
                               onMouseMove={(ev) => setTip({ x: ev.clientX, y: ev.clientY, r })} onMouseLeave={() => setTip(null)} />
                           ) : (

@@ -51,6 +51,7 @@ export interface PmData {
   lookups: Lookup[];
   macroprojects: { id: string; name: string }[];
   moduleTypes: ModuleType[];
+  itemTypes: { id: string; name: string; class: ItemClass }[];
   projects: Project[];
   modules: Module[];
   items: WorkItem[];
@@ -134,7 +135,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
   const wsId = ws.id as string;
   const { data: auth } = await sb.auth.getUser();
 
-  const [teams, states, lookups, macros, mtypes, projects, modules, items, delivs, assignees, people, roles, members, asg, tpls, versions, cals, cx, dashes, widgets, snaps] =
+  const [teams, states, lookups, macros, mtypes, projects, modules, items, delivs, assignees, people, roles, members, asg, tpls, versions, cals, cx, dashes, widgets, snaps, itypes] =
     await Promise.all([
       q(pm.from('teams').select('id').eq('workspace_id', wsId).limit(1)),
       q<State>(pm.from('states').select('id,scope,name,group,color,sequence,is_default').eq('workspace_id', wsId).order('sequence')),
@@ -160,6 +161,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
       q<Widget>(pm.from('dashboard_widgets').select('id,dashboard_id,type,title,config,position,width,x,y,w,h').order('position').range(0, 9999)),
       q<Snapshot>(pm.from('capacity_snapshots').select('week_start,person_id,project_id,allocation_pct').eq('workspace_id', wsId)
         .gte('week_start', new Date(Date.now() - 26 * 7 * 864e5).toISOString().slice(0, 10)).range(0, 99999)),
+      q(pm.from('work_item_types').select('id,name,class,sort_order').eq('workspace_id', wsId).order('sort_order')),
     ]);
 
   const cal = cals.find((c) => c.is_default) || cals[0];
@@ -178,7 +180,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
   return {
     wsId,
     teamId: teams[0]?.id ?? null,
-    states, lookups, macroprojects: macros, moduleTypes: mtypes, projects, modules, items,
+    states, lookups, macroprojects: macros, moduleTypes: mtypes, itemTypes: itypes, projects, modules, items,
     deliverables: new Map(delivs.map((d) => [d.work_item_id, d])),
     assignees: assigneeMap,
     support: supportMap,
