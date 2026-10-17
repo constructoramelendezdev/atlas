@@ -1,175 +1,503 @@
 'use client';
 
+// Tablero en lienzo de 48 × 48 (como el visor BIM): los widgets se arrastran
+// por el encabezado, se redimensionan por la esquina y el lienzo ocupa
+// exactamente la pantalla (sin scroll). Ctrl+Z deshace movimientos, cambios
+// de configuración y widgets quitados. Cada widget es una consulta editable.
+
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
-import { usePm, type Dashboard, type Widget, type WidgetType } from '@/lib/pm/data';
-import { Empty, Field, Icon, Modal } from './ui';
-import { CATALOG, TagForType, WidgetBody, catalogOf } from './widgets';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { usePm, type Dashboard, type PmData, type Widget } from '@/lib/pm/data';
+import {
+  AGGS, FIELDS, OPS, PRESETS, SOURCES, VIZ, buildRows, fieldOf, ruleText,
+  type QueryCfg, type Rule, type SourceKey,
+} from '@/lib/pm/query';
+import QueryViz from './QueryViz';
+import { Field, Icon, Modal } from './ui';
 
-// Parámetros editables por métrica (días, meses, semanas).
-const PARAMS: Record<string, { key: string; label: string; min: number; max: number }> = {
-  items_due_7d: { key: 'days', label: 'Días hacia adelante', min: 1, max: 60 },
-  on_time_rate: { key: 'days', label: 'Días hacia atrás', min: 7, max: 365 },
-  delivered: { key: 'days', label: 'Días hacia atrás', min: 7, max: 365 },
-  deliveries_by_month: { key: 'months', label: 'Meses', min: 2, max: 24 },
-  upcoming: { key: 'days', label: 'Días hacia adelante', min: 1, max: 90 },
-  recent: { key: 'days', label: 'Días hacia atrás', min: 1, max: 90 },
-  trend: { key: 'weeks', label: 'Semanas', min: 2, max: 26 },
-};
-const paramOf = (w: Pick<Widget, 'type' | 'config'>) => PARAMS[(w.config?.metric as string) || w.type];
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const N = 48, GAP = 6, PAD = 8, MIN = 3;
+type Box = { x: number; y: number; w: number; h: number };
+type Layout = Map<string, Box>;
+const collide = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 
-export default function Board({ dashboard }: { dashboard: Dashboard }) {
+// El widget movido toma su celda; los que choca bajan lo justo. Si algo se
+// sale de las 48 filas, el movimiento no es válido (el lienzo no hace scroll).
+function resolve(base: Layout, id: string, box: Box): Layout | null {
+  const out: Layout = new Map();
+  out.set(id, box);
+  const rest = [...base].filter(([k]) => k !== id).sort((a, b) => a[1].y - b[1].y || a[1].x - b[1].x);
+  const placed: Box[] = [box];
+  for (const [k, b0] of rest) {
+    const b = { ...b0 };
+    while (placed.some((p) => collide(p, b))) b.y++;
+    if (b.y + b.h > N) return null;
+    placed.push(b); out.set(k, b);
+  }
+  return out;
+}
+// Si empujar hacia abajo no cabe, intenta intercambiar con el widget que ocupa el destino.
+function swapInto(base: Layout, id: string, box: Box): Layout | null {
+  const o = base.get(id)!;
+  const hit = [...base].filter(([k, b]) => k !== id && collide(b, box));
+  if (hit.length !== 1) return null;
+  const [hk, hb] = hit[0];
+  const moved = { ...hb, x: Math.min(o.x, N - hb.w), y: Math.min(o.y, N - hb.h) };
+  const out: Layout = new Map(base);
+  out.set(id, box); out.set(hk, moved);
+  const all = [...out];
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) if (collide(all[i][1], all[j][1])) return null;
+  return out;
+}
+function freeSpot(layout: Layout, w: number, h: number): Box | null {
+  for (let y = 0; y + h <= N; y++) for (let x = 0; x + w <= N; x++) {
+    const b = { x, y, w, h };
+    if (![...layout.values()].some((o) => collide(o, b))) return b;
+  }
+  return null;
+}
+function compact(layout: Layout): Layout {
+  const out: Layout = new Map();
+  const placed: Box[] = [];
+  [...layout].sort((a, b) => a[1].y - b[1].y || a[1].x - b[1].x).forEach(([k, b0]) => {
+    const b = { ...b0 };
+    while (b.y > 0 && !placed.some((p) => collide(p, { ...b, y: b.y - 1 }))) b.y--;
+    placed.push(b); out.set(k, b);
+  });
+  return out;
+}
+const layoutOf = (ws: Widget[]): Layout => new Map(ws.map((w) => [w.id, { x: w.x, y: w.y, w: w.w, h: w.h }]));
+const cfgOf = (w: Widget): QueryCfg => (w.type === 'query' ? (w.config as QueryCfg) : { src: 'items', viz: 'kpi', agg: 'count', filters: [] });
+
+interface Undo { label: string; run: () => void }
+
+export default function Board({ dashboard, projectId, embedded }: { dashboard: Dashboard; projectId?: string; embedded?: boolean }) {
   const { data, mutate, sb, reload, toast } = usePm();
   const router = useRouter();
   const params = useSearchParams();
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [config, setConfig] = useState<Widget | null>(null);
+  const [sel, setSel] = useState<string | null>(null);
   const [newBoard, setNewBoard] = useState(params.get('nuevo') === '1');
+  const [filters, setFilters] = useState<Rule[]>([]);
+  const [drag, setDrag] = useState<{ id: string; layout: Layout; ghost: React.CSSProperties; bad: Box | null } | null>(null);
+  const undo = useRef<Undo[]>([]);
+  const canvas = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ W: 0, H: 0 });
   const focus = params.get('w');
 
   useEffect(() => { setNewBoard(params.get('nuevo') === '1'); }, [params]);
+  useEffect(() => { setFilters([]); setSel(null); undo.current = []; }, [dashboard.id, projectId]);
+  useLayoutEffect(() => {
+    const el = canvas.current; if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ W: el.clientWidth, H: el.clientHeight }));
+    ro.observe(el); setSize({ W: el.clientWidth, H: el.clientHeight });
+    return () => ro.disconnect();
+  }, []);
+
+  const widgets = useMemo(() => (data?.widgets || []).filter((w) => w.dashboard_id === dashboard.id), [data, dashboard.id]);
+  const myRole = data?.me ? data.members.get(data.me.id)?.role : undefined;
+  const canEdit = myRole === 'admin' || (dashboard.scope !== 'project' && !!data?.me && dashboard.owner_id === data.me.id);
+
+  /* ---------------- persistencia ---------------- */
+  const saveLayout = useCallback((next: Layout) => {
+    const changed = widgets.filter((w) => { const b = next.get(w.id); return b && (b.x !== w.x || b.y !== w.y || b.w !== w.w || b.h !== w.h); });
+    if (!changed.length) return Promise.resolve(true);
+    return mutate((d) => { d.widgets.forEach((w) => { const b = next.get(w.id); if (b && w.dashboard_id === dashboard.id) Object.assign(w, b); }); },
+      async (pm) => {
+        const res = await Promise.all(changed.map((w) => pm.from('dashboard_widgets').update(next.get(w.id)!).eq('id', w.id)));
+        return { error: res.find((r) => r.error)?.error ?? null };
+      }, 'No se pudo guardar el acomodo');
+  }, [widgets, mutate, dashboard.id]);
+  const pushUndo = (label: string, run: () => void) => { undo.current.push({ label, run }); if (undo.current.length > 40) undo.current.shift(); };
+  const doUndo = useCallback(() => {
+    const u = undo.current.pop();
+    if (!u) { toast('No hay cambios para deshacer'); return; }
+    u.run(); toast(`Deshecho: ${u.label}`);
+  }, [toast]);
   useEffect(() => {
-    if (!focus) return;
-    const el = document.getElementById(`w-${focus}`);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [focus]);
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) return;
+      if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) return;
+      if (!editing) return;
+      e.preventDefault(); doUndo();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editing, doUndo]);
 
-  const widgets = useMemo(() => (data?.widgets || []).filter((w) => w.dashboard_id === dashboard.id).sort((a, b) => a.position - b.position), [data, dashboard.id]);
-  if (!data) return null;
-  const myRole = data.me ? data.members.get(data.me.id)?.role : undefined;
-  const canEdit = myRole === 'admin' || (!!data.me && dashboard.owner_id === data.me.id);
-
-  const updW = (id: string, patch: Partial<Widget>) =>
-    mutate((d) => { const x = d.widgets.find((y) => y.id === id); if (x) Object.assign(x, patch); },
+  const updW = (id: string, patch: Partial<Widget>, label?: string) => {
+    const prev = widgets.find((w) => w.id === id);
+    if (prev && label) {
+      const before: Partial<Widget> = {}; (Object.keys(patch) as (keyof Widget)[]).forEach((k) => { (before as any)[k] = prev[k]; });
+      pushUndo(label, () => void updW(id, before));
+    }
+    return mutate((d) => { const x = d.widgets.find((y) => y.id === id); if (x) Object.assign(x, patch); },
       (pm) => pm.from('dashboard_widgets').update(patch).eq('id', id), 'No se pudo guardar el widget');
-  const move = (i: number, dir: -1 | 1) => {
-    const j = i + dir;
-    if (j < 0 || j >= widgets.length) return;
-    const a = widgets[i], b = widgets[j];
-    void updW(a.id, { position: b.position });
-    void updW(b.id, { position: a.position === b.position ? a.position + dir : a.position });
+  };
+  const setCfg = (w: Widget, patch: Partial<QueryCfg>, label = 'cambio de configuración') =>
+    updW(w.id, { type: 'query', config: { ...cfgOf(w), ...patch } }, label);
+  const rowOf = (w: Widget) => ({ id: w.id, dashboard_id: w.dashboard_id, type: w.type, title: w.title, config: w.config, position: w.position, width: w.width, x: w.x, y: w.y, w: w.w, h: w.h });
+  const insert = (row: Widget, label: string) => {
+    pushUndo(label, () => void mutate((d) => { d.widgets = d.widgets.filter((x) => x.id !== row.id); }, (pm) => pm.from('dashboard_widgets').delete().eq('id', row.id), 'No se pudo deshacer'));
+    return mutate((d) => { d.widgets.push(row); }, (pm) => pm.from('dashboard_widgets').insert(rowOf(row)), 'No se pudo agregar el widget');
   };
   const remove = (w: Widget) => {
-    void mutate((d) => { d.widgets = d.widgets.filter((x) => x.id !== w.id); },
-      (pm) => pm.from('dashboard_widgets').delete().eq('id', w.id), 'No se pudo quitar el widget').then((ok) => {
-      if (ok) toast(`Widget «${w.title || catalogOf(w).label}» quitado`, () => {
-        void sb?.schema('pm').from('dashboard_widgets').insert({ id: w.id, dashboard_id: w.dashboard_id, type: w.type, title: w.title, config: w.config, position: w.position, width: w.width }).then(() => reload());
-      });
-    });
+    pushUndo(`quitar «${w.title || 'widget'}»`, () => void mutate((d) => { d.widgets.push(w); }, (pm) => pm.from('dashboard_widgets').insert(rowOf(w)), 'No se pudo restaurar'));
+    if (sel === w.id) setSel(null);
+    void mutate((d) => { d.widgets = d.widgets.filter((x) => x.id !== w.id); }, (pm) => pm.from('dashboard_widgets').delete().eq('id', w.id), 'No se pudo quitar el widget')
+      .then((ok) => { if (ok) toast(`Widget «${w.title || 'sin título'}» quitado · Ctrl+Z para deshacer`); });
   };
-  const add = (c: (typeof CATALOG)[number]) => {
-    const row = {
-      id: crypto.randomUUID(), dashboard_id: dashboard.id, type: c.type, title: c.label,
-      config: { ...(c.metric ? { metric: c.metric } : {}), ...c.defaults },
-      position: (widgets[widgets.length - 1]?.position ?? 0) + 1, width: c.width,
+  const add = (p: (typeof PRESETS)[number]) => {
+    const lay = layoutOf(widgets);
+    let spot = freeSpot(lay, p.size[0], p.size[1]);
+    if (!spot) spot = freeSpot(lay, Math.min(p.size[0], 8), Math.min(p.size[1], 6));
+    if (!spot) { toast('No hay espacio libre en el lienzo: achica o quita un widget, o crea otro tablero.'); return; }
+    const row: Widget = {
+      id: crypto.randomUUID(), dashboard_id: dashboard.id, type: 'query', title: p.label, config: structuredClone(p.cfg),
+      position: Math.max(0, ...widgets.map((w) => w.position)) + 1, width: 1, ...spot,
     };
-    void mutate((d) => { d.widgets.push(row as Widget); }, (pm) => pm.from('dashboard_widgets').insert(row), 'No se pudo agregar el widget');
-    setAdding(false);
+    void insert(row, `agregar «${p.label}»`);
+    setAdding(false); setSel(row.id);
   };
-  const toggleShared = () =>
-    mutate((d) => { const x = d.dashboards.find((y) => y.id === dashboard.id); if (x) x.is_shared = !x.is_shared; },
-      (pm) => pm.from('dashboards').update({ is_shared: !dashboard.is_shared }).eq('id', dashboard.id), 'No se pudo cambiar');
+  const duplicate = (w: Widget) => {
+    const spot = freeSpot(layoutOf(widgets), w.w, w.h) || freeSpot(layoutOf(widgets), MIN * 2, MIN * 2);
+    if (!spot) { toast('No hay espacio libre para duplicar.'); return; }
+    const row: Widget = { ...w, id: crypto.randomUUID(), title: `${w.title || 'Widget'} (copia)`, config: structuredClone(w.config), position: w.position + 0.5, ...spot };
+    void insert(row, 'duplicar widget'); setSel(row.id);
+  };
+  const closeGaps = () => {
+    const base = layoutOf(widgets); const next = compact(base);
+    if ([...next].every(([k, b]) => base.get(k)!.y === b.y)) { toast('No hay huecos que cerrar'); return; }
+    pushUndo('cerrar huecos', () => void saveLayout(base));
+    void saveLayout(next);
+  };
+
+  /* ---------------- geometría ---------------- */
+  const cw = Math.max(4, (size.W - PAD * 2 - GAP * (N - 1)) / N);
+  const rh = Math.max(4, (size.H - PAD * 2 - GAP * (N - 1)) / N);
+  const px = (b: Box): React.CSSProperties => ({ left: PAD + b.x * (cw + GAP), top: PAD + b.y * (rh + GAP), width: b.w * cw + (b.w - 1) * GAP, height: b.h * rh + (b.h - 1) * GAP });
+  const mobile = size.W > 0 && size.W < 700;
+
+  const startDrag = (e: React.PointerEvent, w: Widget, mode: 'move' | 'size') => {
+    if (!editing || !canEdit || e.button !== 0 || mobile || (e.target as HTMLElement).closest('button,input,a')) return;
+    e.preventDefault();
+    const base = layoutOf(widgets); const o = base.get(w.id)!; const r0 = px(o) as any;
+    const sx = e.clientX, sy = e.clientY;
+    let last: Layout = base;
+    setSel(w.id);
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - sx, dy = ev.clientY - sy;
+      let box: Box;
+      let ghost: React.CSSProperties;
+      if (mode === 'move') {
+        box = { ...o, x: Math.max(0, Math.min(N - o.w, o.x + Math.round(dx / (cw + GAP)))), y: Math.max(0, Math.min(N - o.h, o.y + Math.round(dy / (rh + GAP)))) };
+        ghost = { ...r0, left: r0.left + dx, top: r0.top + dy };
+      } else {
+        box = { ...o, w: Math.max(MIN, Math.min(N - o.x, o.w + Math.round(dx / (cw + GAP)))), h: Math.max(MIN, Math.min(N - o.y, o.h + Math.round(dy / (rh + GAP)))) };
+        ghost = { ...r0, width: Math.max(MIN * cw, r0.width + dx), height: Math.max(MIN * rh, r0.height + dy) };
+      }
+      const next = resolve(base, w.id, box) || swapInto(base, w.id, box);
+      if (next) last = next;
+      setDrag({ id: w.id, layout: last, ghost, bad: next ? null : box });
+    };
+    const end = (cancel: boolean) => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('keydown', key, true);
+      setDrag(null);
+      if (cancel) return;
+      const changed = [...last].some(([k, b]) => { const a = base.get(k)!; return a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h; });
+      if (changed) { pushUndo(mode === 'move' ? 'mover widget' : 'redimensionar widget', () => void saveLayout(base)); void saveLayout(last); }
+    };
+    const up = () => end(false);
+    const key = (ev: KeyboardEvent) => { if (ev.key === 'Escape') { ev.preventDefault(); end(true); } };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('keydown', key, true);
+  };
+
+  if (!data) return null;
+  const selected = widgets.find((w) => w.id === sel) || null;
+  const boards = data.dashboards.filter((b) => b.scope !== 'project');
   const rename = (name: string) =>
     mutate((d) => { const x = d.dashboards.find((y) => y.id === dashboard.id); if (x) x.name = name; },
       (pm) => pm.from('dashboards').update({ name }).eq('id', dashboard.id), 'No se pudo renombrar');
+  const toggleShared = () =>
+    mutate((d) => { const x = d.dashboards.find((y) => y.id === dashboard.id); if (x) x.is_shared = !x.is_shared; },
+      (pm) => pm.from('dashboards').update({ is_shared: !dashboard.is_shared }).eq('id', dashboard.id), 'No se pudo cambiar');
   const removeBoard = () =>
     mutate((d) => { d.dashboards = d.dashboards.filter((x) => x.id !== dashboard.id); },
       (pm) => pm.from('dashboards').delete().eq('id', dashboard.id), 'No se pudo eliminar el tablero').then((ok) => { if (ok) router.push('/tablero'); });
+  const addFilter = (r: Rule) => setFilters((f) => [...f.filter((x) => x.k !== r.k), r]);
+  const anySrc = (k: string) => (Object.keys(FIELDS) as SourceKey[]).find((s) => fieldOf(s, k)) || 'items';
+
+  const tools = (
+    <div className="pm-board-tools">
+      {editing && canEdit && (
+        <>
+          <button type="button" className="pm-btn" onClick={() => setAdding(true)}><Icon d="M8 3.5v9M3.5 8h9" />Agregar widget</button>
+          <button type="button" className="pm-btn" onClick={closeGaps}>Cerrar huecos</button>
+          <button type="button" className="pm-btn" onClick={doUndo} title="Ctrl+Z">Deshacer</button>
+        </>
+      )}
+      {canEdit && (
+        <button type="button" className={`pm-btn ${editing ? 'primary' : ''}`} aria-pressed={editing} onClick={() => { setEditing((e) => !e); setSel(null); }}>
+          {editing ? 'Listo' : 'Personalizar'}
+        </button>
+      )}
+    </div>
+  );
 
   return (
-    <>
-      <header className="pm-header">
-        {editing && canEdit ? (
-          <input className="pm-ghost-input" aria-label="Nombre del tablero" defaultValue={dashboard.name} style={{ fontSize: 14, fontWeight: 600, width: 260 }}
-            onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== dashboard.name) void rename(v); }} />
-        ) : <h1>{dashboard.name}</h1>}
-        {!dashboard.is_default && (
-          <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{dashboard.is_shared ? 'Compartido con el equipo' : 'Solo tú'}</span>
-        )}
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          {editing && canEdit && !dashboard.is_default && (
-            <>
-              <button type="button" className="pm-btn" onClick={() => void toggleShared()}>{dashboard.is_shared ? 'Hacer privado' : 'Compartir con el equipo'}</button>
-              <button type="button" className="pm-btn" style={{ color: 'var(--red)' }} onClick={() => void removeBoard()}>Eliminar tablero</button>
-            </>
-          )}
-          {canEdit && editing && <button type="button" className="pm-btn" onClick={() => setAdding(true)}>Agregar widget</button>}
-          {canEdit && (
-            <button type="button" className={`pm-btn ${editing ? 'primary' : ''}`} onClick={() => setEditing((e) => !e)} aria-pressed={editing}>
-              {editing ? 'Listo' : 'Personalizar'}
-            </button>
-          )}
-          <button type="button" className="pm-btn" onClick={() => setNewBoard(true)}>Nuevo tablero</button>
+    <div className="pm-boardwrap">
+      {!embedded ? (
+        <header className="pm-header pm-board-head">
+          <nav className="pm-tabs" aria-label="Tableros">
+            {boards.map((b) => (
+              <Link key={b.id} href={b.is_default ? '/tablero' : `/tablero/${b.id}`} className="pm-tab" aria-current={b.id === dashboard.id ? 'page' : undefined}>
+                {b.name}{!b.is_shared && <span className="pm-tab-note">privado</span>}
+              </Link>
+            ))}
+            <button type="button" className="pm-tab add" aria-label="Nuevo tablero" title="Nuevo tablero" onClick={() => setNewBoard(true)}>+</button>
+          </nav>
+          {tools}
+        </header>
+      ) : (
+        <div className="pm-board-sub">
+          <span style={{ color: 'var(--ink-3)', fontSize: 12 }}>
+            Tablero «{dashboard.name}»: el mismo para todos los proyectos, filtrado a este.
+          </span>
+          {tools}
         </div>
-      </header>
-      <div className="pm-page" style={{ background: '#FAFAF8' }}>
-        {!widgets.length ? (
-          <Empty title="Este tablero no tiene widgets">{canEdit && <button type="button" className="pm-btn primary" style={{ marginTop: 10 }} onClick={() => { setEditing(true); setAdding(true); }}>Agregar widget</button>}</Empty>
-        ) : (
-          <div className="pm-board">
-            {widgets.map((w, i) => (
-              <section key={w.id} id={`w-${w.id}`} className={`pm-widget ${focus === w.id ? 'is-focus' : ''}`} style={{ ['--span' as string]: w.width }} aria-label={w.title || catalogOf(w).label}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, minHeight: 24, flexWrap: 'wrap' }}>
-                  <h2 className="truncate" style={{ margin: 0, fontSize: 12.5, fontWeight: 600, color: 'var(--ink-2)', flex: editing && canEdit ? '1 1 100%' : 1 }}>{w.title || catalogOf(w).label}</h2>
+      )}
+      {filters.length > 0 && (
+        <div className="pm-fbar">
+          <span>Filtros del tablero:</span>
+          {filters.map((f) => (
+            <span key={f.k} className="pm-fchip">{ruleText(anySrc(f.k), f)}
+              <button type="button" aria-label="Quitar filtro" onClick={() => setFilters((x) => x.filter((y) => y !== f))}>×</button>
+            </span>
+          ))}
+          <button type="button" className="pm-linkbtn" style={{ marginLeft: 'auto' }} onClick={() => setFilters([])}>Limpiar</button>
+        </div>
+      )}
+      <div className="pm-board-body">
+        <div ref={canvas} className={`pm-canvas ${editing ? 'is-editing' : ''} ${mobile ? 'is-mobile' : ''}`}
+          style={{ ['--cw' as string]: `${cw + GAP}px`, ['--rh' as string]: `${rh + GAP}px`, ['--pad' as string]: `${PAD}px` }}
+          onPointerDown={(e) => { if (e.target === e.currentTarget) setSel(null); }}>
+          {!widgets.length && (
+            <div className="pm-wempty" style={{ position: 'absolute', inset: 0 }}>
+              <div><b style={{ display: 'block', color: 'var(--ink)' }}>Este tablero no tiene widgets</b>
+                {canEdit && <button type="button" className="pm-btn primary" style={{ marginTop: 10 }} onClick={() => { setEditing(true); setAdding(true); }}>Agregar widget</button>}</div>
+            </div>
+          )}
+          {size.W > 0 && widgets.slice().sort((a, b) => (mobile ? a.y - b.y || a.x - b.x : 0)).map((w) => {
+            const box = drag?.layout.get(w.id) || { x: w.x, y: w.y, w: w.w, h: w.h };
+            const style = mobile ? { height: Math.max(180, w.h * 14) } : drag?.id === w.id ? drag.ghost : px(box);
+            return (
+              <section key={w.id} className={`pm-cw ${sel === w.id && editing ? 'is-sel' : ''} ${drag?.id === w.id ? 'is-drag' : ''} ${focus === w.id ? 'is-focus' : ''}`}
+                style={style} aria-label={w.title || 'Widget'} onClick={() => editing && setSel(w.id)}>
+                <div className="pm-cw-head" onPointerDown={(e) => startDrag(e, w, 'move')}>
+                  <h2 className="truncate">{w.title || 'Sin título'}</h2>
                   {editing && canEdit && (
-                    <span style={{ display: 'flex', gap: 2, background: 'var(--field)', borderRadius: 7, padding: 2 }}>
-                      <button type="button" className="pm-icon-btn" aria-label="Mover antes" title="Mover antes" disabled={i === 0} onClick={() => move(i, -1)}><Icon d="M10 3.5 5.5 8l4.5 4.5" /></button>
-                      <button type="button" className="pm-icon-btn" aria-label="Mover después" title="Mover después" disabled={i === widgets.length - 1} onClick={() => move(i, 1)}><Icon d="M6 3.5 10.5 8 6 12.5" /></button>
-                      <button type="button" className="pm-icon-btn" aria-label="Más angosto" title="Más angosto" disabled={w.width <= 1} onClick={() => void updW(w.id, { width: w.width - 1 })}><Icon d="M3.5 8h9" /></button>
-                      <button type="button" className="pm-icon-btn" aria-label="Más ancho" title="Más ancho" disabled={w.width >= 4} onClick={() => void updW(w.id, { width: w.width + 1 })}><Icon d="M8 3.5v9M3.5 8h9" /></button>
-                      <button type="button" className="pm-icon-btn" aria-label="Configurar" title="Configurar" onClick={() => setConfig(w)}><Icon><circle cx="8" cy="8" r="2" /><path d="M8 2v2M8 12v2M2 8h2M12 8h2" /></Icon></button>
-                      <button type="button" className="pm-icon-btn" aria-label="Quitar" title="Quitar" onClick={() => remove(w)}><Icon d="M4 4l8 8M12 4l-8 8" /></button>
-                    </span>
+                    <>
+                      <button type="button" className="pm-icon-btn" aria-label="Propiedades" title="Propiedades" onClick={() => setSel(w.id)}><Icon><circle cx="8" cy="8" r="2" /><path d="M8 2v2M8 12v2M2 8h2M12 8h2" /></Icon></button>
+                      <button type="button" className="pm-icon-btn" aria-label="Quitar" title="Quitar" onClick={(e) => { e.stopPropagation(); remove(w); }}><Icon d="M4 4l8 8M12 4l-8 8" /></button>
+                    </>
                   )}
                 </div>
-                <WidgetBody w={w} />
+                <div className="pm-cw-body">
+                  <QueryViz d={data} cfg={cfgOf(w)} projectId={projectId} board={filters} onPick={editing ? undefined : addFilter} />
+                </div>
+                {editing && canEdit && !mobile && <span className="pm-cw-rz" onPointerDown={(e) => startDrag(e, w, 'size')} aria-hidden="true" />}
               </section>
-            ))}
-          </div>
+            );
+          })}
+          {drag && <div className="pm-cw-ph" style={px(drag.layout.get(drag.id)!)} />}
+          {drag?.bad && <div className="pm-cw-ph is-bad" style={px(drag.bad)} title="No cabe: el lienzo es fijo de 48 × 48" />}
+        </div>
+        {editing && canEdit && (
+          <aside className="pm-props-panel" aria-label="Propiedades">
+            {selected ? (
+              <WidgetProps key={selected.id} d={data} w={selected} projectId={projectId}
+                onTitle={(t) => void updW(selected.id, { title: t || null }, 'cambiar título')}
+                onCfg={(p, label) => void setCfg(selected, p, label)}
+                onBox={(b) => {
+                  const base = layoutOf(widgets); const next = resolve(base, selected.id, b) || swapInto(base, selected.id, b);
+                  if (!next) { toast('No cabe en el lienzo de 48 × 48.'); return; }
+                  pushUndo('posición', () => void saveLayout(base)); void saveLayout(next);
+                }}
+                onDuplicate={() => duplicate(selected)} onRemove={() => remove(selected)} onClose={() => setSel(null)} />
+            ) : (
+              <div className="pm-pp">
+                <h3>Tablero</h3>
+                {dashboard.scope === 'project' ? (
+                  <p className="pm-help">Este diseño es el inicio de todos los proyectos. Cada proyecto ve sus propios datos.</p>
+                ) : (
+                  <>
+                    <Field label="Nombre">
+                      <input className="pm-input" defaultValue={dashboard.name} key={dashboard.id}
+                        onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== dashboard.name) void rename(v); }} />
+                    </Field>
+                    {!dashboard.is_default && (
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button type="button" className="pm-btn" onClick={() => void toggleShared()}>{dashboard.is_shared ? 'Hacer privado' : 'Compartir con el equipo'}</button>
+                        <button type="button" className="pm-btn" style={{ color: 'var(--red)' }} onClick={() => void removeBoard()}>Eliminar tablero</button>
+                      </div>
+                    )}
+                  </>
+                )}
+                <p className="pm-help">Arrastra un widget por su encabezado o cambia su tamaño desde la esquina inferior derecha. Selecciónalo para editar sus datos, filtros y gráfico. <b>Ctrl+Z</b> deshace; <b>Esc</b> cancela un arrastre.</p>
+                <p className="pm-help">El lienzo es una cuadrícula fija de 48 × 48 del tamaño de la pantalla. Si no cabe más, crea otro tablero (pestaña).</p>
+              </div>
+            )}
+          </aside>
         )}
       </div>
 
       {adding && (
         <Modal title="Agregar widget" onClose={() => setAdding(false)}>
           <div style={{ display: 'grid', gap: 6, maxHeight: '60vh', overflowY: 'auto' }}>
-            {CATALOG.map((c) => (
-              <button key={`${c.type}-${c.metric || ''}`} type="button" onClick={() => add(c)}
-                style={{ display: 'grid', gridTemplateColumns: '92px minmax(0,1fr)', gap: 10, alignItems: 'center', textAlign: 'left', border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px', background: 'var(--surface)' }}>
-                <TagForType type={c.type as WidgetType} />
-                <span><span style={{ fontWeight: 600 }}>{c.label}</span><span style={{ display: 'block', fontSize: 12, color: 'var(--ink-3)' }}>{c.help}</span></span>
+            {PRESETS.map((p) => (
+              <button key={p.label} type="button" onClick={() => add(p)} className="pm-preset">
+                <span className="pm-tag" style={{ ['--base' as string]: '#2a78d6' }}>{VIZ.find((v) => v.key === p.cfg.viz)?.label}</span>
+                <span><span style={{ fontWeight: 600 }}>{p.label}</span><span style={{ display: 'block', fontSize: 12, color: 'var(--ink-3)' }}>{p.help}</span></span>
               </button>
             ))}
           </div>
         </Modal>
       )}
-      {config && <ConfigModal w={config} onClose={() => setConfig(null)} onSave={(patch) => { void updW(config.id, patch); setConfig(null); }} />}
       {newBoard && <NewBoard onClose={() => { setNewBoard(false); if (params.get('nuevo')) router.replace('/tablero'); }} />}
-    </>
+    </div>
   );
 }
 
-function ConfigModal({ w, onClose, onSave }: { w: Widget; onClose: () => void; onSave: (patch: Partial<Widget>) => void }) {
-  const p = paramOf(w);
-  const [title, setTitle] = useState(w.title || '');
-  const [val, setVal] = useState(p ? String(w.config?.[p.key] ?? '') : '');
+/* -------------------------------------------------------------------------- */
+/* Propiedades del widget                                                      */
+/* -------------------------------------------------------------------------- */
+function WidgetProps({ d, w, projectId, onTitle, onCfg, onBox, onDuplicate, onRemove, onClose }: {
+  d: PmData; w: Widget; projectId?: string;
+  onTitle: (t: string) => void; onCfg: (p: Partial<QueryCfg>, label?: string) => void; onBox: (b: Box) => void;
+  onDuplicate: () => void; onRemove: () => void; onClose: () => void;
+}) {
+  const cfg = cfgOf(w);
+  const fields = FIELDS[cfg.src];
+  const textFields = fields.filter((f) => f.type === 'text');
+  const numFields = fields.filter((f) => f.type === 'num');
+  const rows = useMemo(() => buildRows(d, cfg.src, projectId), [d, cfg.src, projectId]);
+  const distinct = (k: string) => [...new Set(rows.flatMap((r) => [].concat(r[k] ?? [])).filter((v) => v !== null && v !== '').map(String))].sort((a, b) => a.localeCompare(b, 'es')).slice(0, 300);
+  const rules = cfg.filters || [];
+  const setRules = (r: Rule[]) => onCfg({ filters: r }, 'cambiar filtros');
+  const sel = (label: string, value: string | undefined, opts: { v: string; l: string }[], on: (v: string) => void, empty?: string) => (
+    <label className="pm-pf"><span>{label}</span>
+      <select className="pm-input" value={value ?? ''} onChange={(e) => on(e.target.value)}>
+        {empty !== undefined && <option value="">{empty}</option>}
+        {opts.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
+      </select>
+    </label>
+  );
+  const grouped = cfg.viz !== 'list';
   return (
-    <Modal title="Configurar widget" onClose={onClose}>
-      <form style={{ display: 'grid', gap: 12 }} onSubmit={(e) => {
-        e.preventDefault();
-        const cfg = { ...w.config };
-        if (p && val !== '') cfg[p.key] = Math.max(p.min, Math.min(p.max, Number(val)));
-        onSave({ title: title.trim() || null, config: cfg });
-      }}>
-        <Field label="Título"><input className="pm-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={catalogOf(w).label} /></Field>
-        {p && <Field label={`${p.label} (${p.min}–${p.max})`}><input type="number" className="pm-input" min={p.min} max={p.max} value={val} onChange={(e) => setVal(e.target.value)} /></Field>}
-        <div style={{ fontSize: 12, color: 'var(--ink-3)' }}>{catalogOf(w).help}</div>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" className="pm-btn" onClick={onClose}>Cancelar</button>
-          <button type="submit" className="pm-btn primary">Guardar</button>
-        </div>
-      </form>
-    </Modal>
+    <div className="pm-pp">
+      <div style={{ display: 'flex', alignItems: 'center' }}>
+        <h3 style={{ flex: 1 }}>Widget</h3>
+        <button type="button" className="pm-icon-btn" aria-label="Cerrar propiedades" onClick={onClose}><Icon d="M4 4l8 8M12 4l-8 8" /></button>
+      </div>
+      <label className="pm-pf"><span>Título</span><input className="pm-input" defaultValue={w.title || ''} onBlur={(e) => { if (e.target.value !== (w.title || '')) onTitle(e.target.value.trim()); }} /></label>
+      {sel('Datos', cfg.src, SOURCES.map((s) => ({ v: s.key, l: s.label })), (v) => onCfg({ src: v as SourceKey, group: undefined, g2: undefined, field: undefined, cols: undefined, sort: undefined, filters: [] }, 'cambiar datos'))}
+      <p className="pm-help" style={{ marginTop: -4 }}>{SOURCES.find((s) => s.key === cfg.src)?.help}</p>
+      {sel('Gráfico', cfg.viz, VIZ.map((v) => ({ v: v.key, l: v.label })), (v) => onCfg({ viz: v as QueryCfg['viz'], ...(v === 'list' && !cfg.cols ? { cols: ['title'] } : {}) }, 'cambiar gráfico'))}
+
+      {grouped && (
+        <>
+          <h4>Medida</h4>
+          {sel('Cálculo', cfg.agg || 'count', AGGS.map((a) => ({ v: a.key, l: a.label })), (v) => onCfg({ agg: v as QueryCfg['agg'], field: v === 'count' ? undefined : cfg.field || (v === 'distinct' ? textFields[0]?.key : numFields[0]?.key) }, 'cambiar cálculo'))}
+          {cfg.agg && cfg.agg !== 'count' && sel('Campo', cfg.field, (cfg.agg === 'distinct' ? fields : numFields).map((f) => ({ v: f.key, l: f.label })), (v) => onCfg({ field: v }, 'cambiar campo'))}
+          {sel(cfg.viz === 'kpi' ? 'Desglose' : 'Agrupar por', cfg.group, textFields.map((f) => ({ v: f.key, l: f.label })), (v) => onCfg({ group: v || undefined }, 'cambiar agrupación'), cfg.viz === 'kpi' ? 'Sin desglose' : '—')}
+          {['barh', 'col', 'line', 'table'].includes(cfg.viz) && sel('Apilar / series por', cfg.g2, textFields.filter((f) => f.key !== cfg.group).map((f) => ({ v: f.key, l: f.label })), (v) => onCfg({ g2: v || undefined }, 'cambiar series'), 'Ninguno')}
+          {cfg.viz !== 'kpi' && sel('Orden', cfg.sort || 'value', [{ v: 'value', l: 'Mayor valor primero' }, { v: 'label', l: 'Alfabético / cronológico' }, { v: 'natural', l: 'Orden del flujo' }], (v) => onCfg({ sort: v }, 'cambiar orden'))}
+          <label className="pm-pf"><span>{cfg.viz === 'kpi' ? 'Ítems en el desglose' : 'Máx. categorías'}</span>
+            <input type="number" min={0} max={200} className="pm-input" defaultValue={cfg.top ?? ''} placeholder="Todas" onBlur={(e) => onCfg({ top: Number(e.target.value) || undefined }, 'cambiar máximo')} />
+          </label>
+          <label className="pm-pf"><span>Unidad</span><input className="pm-input" defaultValue={cfg.unit || ''} placeholder="p. ej. %" onBlur={(e) => onCfg({ unit: e.target.value.trim() || undefined }, 'cambiar unidad')} /></label>
+          {cfg.viz === 'barh' && (
+            <label className="pm-pf"><span>Línea de referencia</span><input type="number" className="pm-input" defaultValue={cfg.ref ?? ''} placeholder="Ninguna" onBlur={(e) => onCfg({ ref: Number(e.target.value) || undefined }, 'cambiar referencia')} /></label>
+          )}
+          {cfg.viz === 'kpi' && (
+            <>
+              {sel('Color', cfg.tone || '', [{ v: 'warn', l: 'Advertencia (ámbar)' }, { v: 'bad', l: 'Crítico (naranja)' }], (v) => onCfg({ tone: (v || undefined) as QueryCfg['tone'] }, 'cambiar color'), 'Neutro')}
+              <label className="pm-check"><input type="checkbox" checked={!!cfg.ofTotal} onChange={(e) => onCfg({ ofTotal: e.target.checked }, 'mostrar total')} />Mostrar «de N» (total sin los filtros del widget)</label>
+            </>
+          )}
+        </>
+      )}
+      {!grouped && (
+        <>
+          <h4>Columnas</h4>
+          <div className="pm-colpick">
+            {fields.map((f) => (
+              <label key={f.key} className="pm-check">
+                <input type="checkbox" checked={(cfg.cols || []).includes(f.key)}
+                  onChange={(e) => onCfg({ cols: e.target.checked ? [...(cfg.cols || []), f.key] : (cfg.cols || []).filter((c) => c !== f.key) }, 'cambiar columnas')} />
+                {f.label}
+              </label>
+            ))}
+          </div>
+          {sel('Ordenar por', cfg.sort, fields.map((f) => ({ v: f.key, l: f.label })), (v) => onCfg({ sort: v || undefined }, 'cambiar orden'), 'Sin orden')}
+          {sel('Dirección', String(cfg.dir || 1), [{ v: '1', l: 'Ascendente' }, { v: '-1', l: 'Descendente' }], (v) => onCfg({ dir: Number(v) as 1 | -1 }, 'cambiar dirección'))}
+          <label className="pm-pf"><span>Máx. filas</span><input type="number" min={1} max={500} className="pm-input" defaultValue={cfg.top ?? 100} onBlur={(e) => onCfg({ top: Number(e.target.value) || 100 }, 'cambiar máximo')} /></label>
+        </>
+      )}
+
+      <h4>Filtros</h4>
+      {rules.length > 1 && sel('Deben cumplirse', cfg.logic || 'all', [{ v: 'all', l: 'Todos' }, { v: 'any', l: 'Al menos uno' }], (v) => onCfg({ logic: v as 'all' | 'any' }, 'cambiar lógica'))}
+      {rules.map((r, i) => {
+        const f = fieldOf(cfg.src, r.k);
+        const ops = f ? OPS[f.type] : OPS.text;
+        const op = ops.find((o) => o.key === r.op);
+        const upd = (p: Partial<Rule>) => setRules(rules.map((x, j) => (j === i ? { ...x, ...p } : x)));
+        const listId = `dl-${w.id}-${i}`;
+        return (
+          <div key={i} className="pm-rule">
+            <select className="pm-input" value={r.k} onChange={(e) => { const nf = fieldOf(cfg.src, e.target.value)!; upd({ k: e.target.value, op: OPS[nf.type][0].key, v: '' }); }} aria-label="Campo">
+              {fields.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+            </select>
+            <select className="pm-input" value={r.op} onChange={(e) => upd({ op: e.target.value })} aria-label="Operador">
+              {ops.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+            </select>
+            {op?.needs ? (
+              <>
+                <input className="pm-input" key={`${r.k}-${r.op}`} defaultValue={r.v} type={op.needs === 'date' ? 'date' : op.needs === 'days' || f?.type === 'num' ? 'number' : 'text'}
+                  list={f?.type === 'text' ? listId : undefined} aria-label="Valor" onBlur={(e) => { if (e.target.value !== r.v) upd({ v: e.target.value }); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+                {f?.type === 'text' && <datalist id={listId}>{distinct(r.k).map((v) => <option key={v} value={v} />)}</datalist>}
+              </>
+            ) : <span />}
+            <button type="button" className="pm-icon-btn" aria-label="Quitar filtro" onClick={() => setRules(rules.filter((_, j) => j !== i))}><Icon d="M4 4l8 8M12 4l-8 8" /></button>
+          </div>
+        );
+      })}
+      <button type="button" className="pm-btn" onClick={() => setRules([...rules, { k: textFields[0].key, op: '=', v: '' }])}>Agregar filtro</button>
+      <label className="pm-check"><input type="checkbox" checked={cfg.useBoard !== false} onChange={(e) => onCfg({ useBoard: e.target.checked }, 'filtros del tablero')} />Responder a los filtros del tablero</label>
+
+      <h4>Posición y tamaño (cuadrícula 48 × 48)</h4>
+      <div className="pm-pos">
+        {([['x', 'Columna'], ['y', 'Fila'], ['w', 'Ancho'], ['h', 'Alto']] as const).map(([k, l]) => (
+          <label key={`${k}-${w[k]}`}><span>{l}</span>
+            <input type="number" className="pm-input" defaultValue={w[k]} min={k === 'w' || k === 'h' ? MIN : 0} max={k === 'w' || k === 'h' ? N : N - MIN}
+              onBlur={(e) => {
+                const v = Math.round(Number(e.target.value)); if (Number.isNaN(v) || v === w[k]) return;
+                const b = { x: w.x, y: w.y, w: w.w, h: w.h, [k]: v } as Box;
+                b.w = Math.max(MIN, Math.min(N, b.w)); b.h = Math.max(MIN, Math.min(N, b.h));
+                b.x = Math.max(0, Math.min(N - b.w, b.x)); b.y = Math.max(0, Math.min(N - b.h, b.y));
+                onBox(b);
+              }} />
+          </label>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+        <button type="button" className="pm-btn" onClick={onDuplicate}>Duplicar</button>
+        <button type="button" className="pm-btn" style={{ color: 'var(--red)' }} onClick={onRemove}>Quitar</button>
+      </div>
+    </div>
   );
 }
 
@@ -178,7 +506,7 @@ function NewBoard({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [name, setName] = useState('');
   const [shared, setShared] = useState(false);
-  const [copy, setCopy] = useState(true);
+  const [copy, setCopy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (!data || !sb) return null;
@@ -193,7 +521,7 @@ function NewBoard({ onClose }: { onClose: () => void }) {
     if (error) { setErr(error.message); setBusy(false); return; }
     if (copy && general) {
       const rows = data.widgets.filter((w) => w.dashboard_id === general.id)
-        .map((w) => ({ dashboard_id: id, type: w.type, title: w.title, config: w.config, position: w.position, width: w.width }));
+        .map((w) => ({ dashboard_id: id, type: w.type, title: w.title, config: w.config, position: w.position, width: w.width, x: w.x, y: w.y, w: w.w, h: w.h }));
       if (rows.length) await pm.from('dashboard_widgets').insert(rows);
     }
     await reload();
@@ -205,8 +533,8 @@ function NewBoard({ onClose }: { onClose: () => void }) {
     <Modal title="Nuevo tablero" onClose={onClose}>
       <form onSubmit={submit} style={{ display: 'grid', gap: 12 }}>
         <Field label="Nombre"><input className="pm-input" value={name} onChange={(e) => setName(e.target.value)} required placeholder="p. ej. Seguimiento licencias" /></Field>
-        <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={copy} onChange={(e) => setCopy(e.target.checked)} />Empezar con los widgets del tablero general</label>
-        <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />Compartir con el equipo</label>
+        <label className="pm-check"><input type="checkbox" checked={copy} onChange={(e) => setCopy(e.target.checked)} />Empezar con una copia del tablero general</label>
+        <label className="pm-check"><input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />Compartir con el equipo</label>
         {err && <div style={{ color: 'var(--red)', fontSize: 12.5 }}>{err}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button type="button" className="pm-btn" onClick={onClose}>Cancelar</button>

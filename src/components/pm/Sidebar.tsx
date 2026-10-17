@@ -20,7 +20,7 @@ function readPrefs(): { collapsed: boolean; open: string[] } {
 }
 
 const ICONS: Record<SectionId | 'home', React.ReactNode> = {
-  home: <Icon size={15}><rect x="2.5" y="2.5" width="4.5" height="5.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="3.5" rx="1" /><rect x="2.5" y="10" width="4.5" height="3.5" rx="1" /><rect x="9" y="8" width="4.5" height="5.5" rx="1" /></Icon>,
+  home: <Icon size={15} d="M2.5 7.2 8 2.8l5.5 4.4V13a.5.5 0 0 1-.5.5H9.5V10h-3v3.5H3a.5.5 0 0 1-.5-.5z" />,
   boards: <Icon size={15}><rect x="2.5" y="2.5" width="4.5" height="5.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="3.5" rx="1" /><rect x="2.5" y="10" width="4.5" height="3.5" rx="1" /><rect x="9" y="8" width="4.5" height="5.5" rx="1" /></Icon>,
   projects: <Icon size={15}><rect x="2.5" y="2.5" width="11" height="11" rx="2" /><path d="M2.5 6.5h11M6.5 6.5v7" /></Icon>,
   capacity: <Icon size={15} d="M2 13h12M4.5 13V8.5M8 13V4M11.5 13V6.5" />,
@@ -47,7 +47,7 @@ export default function Sidebar() {
   useEffect(() => { const p = readPrefs(); setCollapsed(p.collapsed); setOpen(new Set(p.open)); }, []);
   // La sección de la pantalla actual siempre aparece desplegada.
   useEffect(() => {
-    const sec: SectionId | null = path.startsWith('/tablero') ? 'boards' : path.startsWith('/proyectos') ? 'projects'
+    const sec: SectionId | null = path.startsWith('/tablero') ? 'boards' : path.startsWith('/proyectos') || path === '/cronograma' ? 'projects'
       : path.startsWith('/capacidad') ? 'capacity' : path.startsWith('/ajustes') ? 'settings' : null;
     if (sec) setOpen((o) => (o.has(sec) ? o : new Set([...o, sec])));
   }, [path]);
@@ -65,7 +65,7 @@ export default function Sidebar() {
   const q = (k: string) => params.get(k);
   const at = (p: string, key?: string, val?: string | null) => path === p && (key === undefined || (q(key) || null) === (val ?? null));
 
-  const myDashboards = (data?.dashboards || []).filter((d) => !d.is_default);
+  const myDashboards = (data?.dashboards || []).filter((d) => !d.is_default && d.scope !== 'project');
   const general = (data?.dashboards || []).find((d) => d.is_default);
   const currentBoard = path.startsWith('/tablero/') ? path.split('/')[2] : path === '/tablero' ? general?.id : null;
   const widgetsOf = (id: string) => (data?.widgets || []).filter((w) => w.dashboard_id === id).sort((a, b) => a.position - b.position);
@@ -154,11 +154,12 @@ export default function Sidebar() {
           <Item href="/tablero?nuevo=1" label="Nuevo tablero" active={false} icon={<span aria-hidden="true" style={{ width: 16, textAlign: 'center', color: 'var(--ink-3)' }}>+</span>} />
         </Section>
 
-        <Section id="projects" label="Proyectos" href="/proyectos" active={path.startsWith('/proyectos')}>
+        <Section id="projects" label="Proyectos" href="/proyectos" active={path.startsWith('/proyectos') || path === '/cronograma'}>
           <Item href="/proyectos" label="Activos" count={counts.active} active={at('/proyectos', 'vista', null) || at('/proyectos', 'vista', 'active')} />
           <Item href="/proyectos?vista=paused" label="En pausa" count={counts.paused} active={at('/proyectos', 'vista', 'paused')} />
           <Item href="/proyectos?vista=done" label="Terminados" count={counts.done} active={at('/proyectos', 'vista', 'done')} />
           <Item href="/proyectos?vista=all" label="Todos" count={data?.projects.length ?? ''} active={at('/proyectos', 'vista', 'all')} />
+          <Item href="/cronograma" label="Cronograma general" active={path === '/cronograma'} icon={<Icon size={14} d="M2.5 4h6M5 8h7M3.5 12h5" />} />
           <Item href="/proyectos?nuevo=1" label="Nuevo proyecto" active={false} icon={<span aria-hidden="true" style={{ width: 16, textAlign: 'center', color: 'var(--ink-3)' }}>+</span>} />
         </Section>
 

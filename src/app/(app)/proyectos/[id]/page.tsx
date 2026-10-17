@@ -7,12 +7,13 @@ import {
   DONE, fmtDate, itemTitle, personName, todayIso, useLookups, usePm, workdaysBetween,
   type Module, type PmData, type Priority, type Project, type StateGroup, type WorkItem,
 } from '@/lib/pm/data';
+import Board from '@/components/pm/Board';
 import {
   Avatar, Empty, Field, FilterChips, GROUP_COLOR, GROUP_LABEL, Icon, Modal, Pill, PRIORITY_LABEL,
   PriorityIcon, StateIcon, Tag,
 } from '@/components/pm/ui';
 
-type Tab = 'items' | 'timeline' | 'details';
+type Tab = 'home' | 'items' | 'timeline' | 'details';
 type ItemFilter = 'open' | 'done' | 'all';
 type Pm = ReturnType<typeof usePm>;
 type Lk = ReturnType<typeof useLookups>;
@@ -46,13 +47,15 @@ export default function ProjectPage() {
   const pmc = usePm();
   const { data } = pmc;
   const L = useLookups();
-  const [tab, setTab] = useState<Tab>('items');
+  const [tab, setTab] = useState<Tab>(params.get('etapa') || params.get('item') ? 'items' : (params.get('tab') as Tab) || 'home');
   const [filter, setFilter] = useState<ItemFilter>('all');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(params.get('item'));
+  const [dragId, setDragId] = useState<string | null>(null);
   const [newModule, setNewModule] = useState(false);
   const focusModule = params.get('etapa');
 
   useEffect(() => { if (focusModule) setTab('items'); }, [focusModule]);
+  useEffect(() => { const it = params.get('item'); if (it) { setSelected(it); setTab('items'); } }, [params]);
 
   const project = data?.projects.find((p) => p.id === id);
   const modules = useMemo(() => (data?.modules || [])
@@ -75,10 +78,10 @@ export default function ProjectPage() {
         <Link href="/proyectos" className="pm-crumb">Proyectos</Link>
         <span aria-hidden="true" style={{ color: 'var(--line-strong)' }}>›</span>
         <h1 className="truncate" style={{ maxWidth: 360 }}>{project.name}</h1>
-        <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)', border: '1px solid var(--line-strong)', borderRadius: 4, padding: '1px 5px' }}>{project.identifier}</span>
+        <button type="button" className="mono pm-idchip" title="Cambiar el prefijo de los códigos" onClick={() => { setTab('details'); setTimeout(() => document.getElementById('p-ident')?.focus(), 50); }}>{project.identifier}</button>
         <Pill base={GROUP_COLOR[L.groupOf(project.state_id)]}><StateIcon group={L.groupOf(project.state_id)} size={12} />{L.state.get(project.state_id)?.name}</Pill>
         <div role="tablist" aria-label="Vistas del proyecto" className="pm-chips" style={{ marginLeft: 8 }}>
-          {([['items', 'Ítems'], ['timeline', 'Cronograma'], ['details', 'Detalles']] as [Tab, string][]).map(([k, label]) => (
+          {([['home', 'Inicio'], ['items', 'Ítems'], ['timeline', 'Cronograma'], ['details', 'Detalles']] as [Tab, string][]).map(([k, label]) => (
             <button key={k} type="button" role="tab" className="pm-chip" aria-selected={tab === k} aria-pressed={tab === k} onClick={() => setTab(k)}>{label}</button>
           ))}
         </div>
@@ -87,6 +90,10 @@ export default function ProjectPage() {
         </div>
       </header>
 
+      {tab === 'home' && (() => {
+        const home = data.dashboards.find((b) => b.scope === 'project');
+        return home ? <Board dashboard={home} projectId={project.id} embedded /> : <Empty title="No hay tablero de inicio de proyecto" />;
+      })()}
       {tab === 'items' && (
         <div style={{ display: 'flex', flexWrap: 'wrap', flex: 1, minHeight: 0, overflow: 'hidden' }}>
           <section aria-label="Ítems por etapa" style={{ flex: '999 1 520px', minWidth: 0, overflow: 'auto', height: '100%' }}>
@@ -105,12 +112,12 @@ export default function ProjectPage() {
             {!modules.length && !items.length && <Empty title="Este proyecto aún no tiene etapas">Crea la primera con «Nueva etapa».</Empty>}
             {modules.filter((m) => !focusModule || m.id === focusModule).map((m) => (
               <ModuleGroup key={m.id} m={m} project={project} items={items.filter((w) => w.module_id === m.id)} filter={filter}
-                selected={selected} onSelect={setSelected} pmc={pmc} L={L}
+                selected={selected} onSelect={setSelected} pmc={pmc} L={L} dragId={dragId} setDragId={setDragId} allItems={items}
                 defaultOpen={focusModule ? m.id === focusModule : !DONE.includes(L.groupOf(m.state_id))} />
             ))}
-            {!focusModule && items.some((w) => !w.module_id) && (
+            {!focusModule && (items.some((w) => !w.module_id) || dragId) && (
               <ModuleGroup m={null} project={project} items={items.filter((w) => !w.module_id)} filter={filter}
-                selected={selected} onSelect={setSelected} pmc={pmc} L={L} defaultOpen />
+                selected={selected} onSelect={setSelected} pmc={pmc} L={L} defaultOpen dragId={dragId} setDragId={setDragId} allItems={items} />
             )}
             {!focusModule && (
               <button type="button" className="pm-add-stage" onClick={() => setNewModule(true)}>
@@ -129,9 +136,10 @@ export default function ProjectPage() {
 }
 
 // ---------------------------------------------------------------------------
-function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc, L, defaultOpen }: {
+function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc, L, defaultOpen, dragId, setDragId, allItems }: {
   m: Module | null; project: Project; items: WorkItem[]; filter: ItemFilter; selected: string | null;
   onSelect: (id: string) => void; pmc: Pm; L: Lk; defaultOpen: boolean;
+  dragId: string | null; setDragId: (id: string | null) => void; allItems: WorkItem[];
 }) {
   const { data, mutate, sb, reload, toast } = pmc;
   const [open, setOpen] = useState(defaultOpen);
@@ -139,6 +147,8 @@ function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc, L, de
   const [adding, setAdding] = useState<{ parent: string | null; kind: 'task' | 'epic' } | null>(null);
   const [title, setTitle] = useState('');
   const [menu, setMenu] = useState(false);
+  const [over, setOver] = useState<string | null>(null);
+  const [closing, setClosing] = useState<string | null>(null);
   useEffect(() => { if (defaultOpen) setOpen(true); }, [defaultOpen]);
   if (!data) return null;
   const label = m ? L.moduleName(m) : 'Sin etapa';
@@ -194,9 +204,63 @@ function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc, L, de
   };
   const startAdd = (parent: string | null, kind: 'task' | 'epic') => { setOpen(true); setAdding({ parent, kind }); setMenu(false); };
 
+  // Arrastrar filas: soltar sobre un capítulo lo incluye; sobre el encabezado de
+  // la etapa lo deja suelto en ella; sobre otra fila lo pone junto a esa fila.
+  const descendants = (id: string): string[] => allItems.filter((x) => x.parent_id === id).flatMap((x) => [x.id, ...descendants(x.id)]);
+  const moveTo = (id: string, target: { parent: string | null; before?: WorkItem }) => {
+    const w = allItems.find((x) => x.id === id);
+    if (!w) return;
+    if (target.parent === id || (target.parent && descendants(id).includes(target.parent))) { toast('No se puede mover un capítulo dentro de sí mismo.'); return; }
+    const sibs = allItems.filter((x) => x.parent_id === target.parent && x.module_id === (m?.id ?? null) && x.id !== id).sort((a, b) => a.sort_order - b.sort_order);
+    const sort_order = target.before
+      ? (() => { const i = sibs.findIndex((x) => x.id === target.before!.id); const prev = sibs[i - 1]; return prev ? (prev.sort_order + target.before!.sort_order) / 2 : target.before!.sort_order - 1; })()
+      : (sibs[sibs.length - 1]?.sort_order ?? 0) + 1;
+    const patch = { module_id: m?.id ?? null, parent_id: target.parent, sort_order };
+    if (w.module_id === patch.module_id && w.parent_id === patch.parent_id && !target.before) return;
+    const kids = w.module_id !== patch.module_id ? descendants(id) : [];
+    void mutate((d) => {
+      const x = d.items.find((y) => y.id === id); if (x) Object.assign(x, patch);
+      d.items.forEach((y) => { if (kids.includes(y.id)) y.module_id = patch.module_id; });
+    }, async (pm) => {
+      const r = await pm.from('work_items').update(patch).eq('id', id);
+      if (r.error || !kids.length) return r;
+      return pm.from('work_items').update({ module_id: patch.module_id }).in('id', kids);
+    }, 'No se pudo mover el ítem').then((ok) => {
+      if (!ok) return;
+      const dest = target.parent ? allItems.find((x) => x.id === target.parent)?.name : label;
+      toast(`${project.identifier}-${w.sequence_id} movido a «${dest}»`, () => void mutate((d) => {
+        const x = d.items.find((y) => y.id === id); if (x) Object.assign(x, { module_id: w.module_id, parent_id: w.parent_id, sort_order: w.sort_order });
+        d.items.forEach((y) => { if (kids.includes(y.id)) y.module_id = w.module_id; });
+      }, async (pm) => {
+        const r = await pm.from('work_items').update({ module_id: w.module_id, parent_id: w.parent_id, sort_order: w.sort_order }).eq('id', id);
+        if (r.error || !kids.length) return r;
+        return pm.from('work_items').update({ module_id: w.module_id }).in('id', kids);
+      }, 'No se pudo deshacer'));
+    });
+  };
+  const dropProps = (key: string, target: () => { parent: string | null; before?: WorkItem }) => ({
+    onDragOver: (e: React.DragEvent) => { if (!dragId) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== key) setOver(key); },
+    onDragLeave: () => setOver((o) => (o === key ? null : o)),
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/plain') || dragId; setDragId(null); if (id) moveTo(id, target()); },
+  });
+  const setModuleState = (v: string, closeItems: boolean) => {
+    if (!m) return;
+    const openIds = closeItems ? leaves.filter((w) => !isDone(w)).map((w) => w.id) : [];
+    const doneState = L.statesOf('work_item').find((s) => s.group === 'completed')?.id;
+    void mutate((d) => {
+      const x = d.modules.find((y) => y.id === m.id); if (x) x.state_id = v;
+      if (doneState) d.items.forEach((y) => { if (openIds.includes(y.id)) { y.state_id = doneState; y.progress = 100; } });
+    }, async (pm) => {
+      const r = await pm.from('modules').update({ state_id: v }).eq('id', m.id);
+      if (r.error || !openIds.length || !doneState) return r;
+      return pm.from('work_items').update({ state_id: doneState, progress: 100 }).in('id', openIds);
+    }, 'No se pudo cambiar el estado de la etapa');
+    if (openIds.length) toast(`${openIds.length} ítem${openIds.length === 1 ? '' : 's'} cerrado${openIds.length === 1 ? '' : 's'} con la etapa`);
+  };
+
   return (
     <div>
-      <div className="pm-group">
+      <div className={`pm-group ${over === 'head' ? 'is-drop' : ''}`} {...dropProps('head', () => ({ parent: null }))}>
         <button type="button" className={`pm-twisty ${open ? 'is-open' : ''}`} aria-expanded={open} aria-label={`${open ? 'Plegar' : 'Desplegar'} ${label}`} onClick={() => setOpen((o) => !o)}>
           <Icon d="M6 4l4 4-4 4" size={12} sw={1.8} />
         </button>
@@ -206,8 +270,7 @@ function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc, L, de
           <select className="pm-select" aria-label={`Estado de ${label}`} value={m.state_id} style={{ color: 'var(--ink-3)' }}
             onChange={(e) => {
               const v = e.target.value;
-              void mutate((d) => { const x = d.modules.find((y) => y.id === m.id); if (x) x.state_id = v; },
-                (pm) => pm.from('modules').update({ state_id: v }).eq('id', m.id), 'No se pudo cambiar el estado de la etapa');
+              if (L.state.get(v)?.group === 'completed' && openCount > 0) setClosing(v); else setModuleState(v, false);
             }}>
             {L.statesOf('module').map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
@@ -233,10 +296,15 @@ function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc, L, de
             const epic = w.class === 'epic';
             const v = epic ? null : variance(data, w, done);
             const who = (data.assignees.get(w.id) || []).map((pid) => L.person.get(pid)).filter(Boolean)[0];
+            const helpers = (data.support.get(w.id) || []).map((pid) => L.person.get(pid)).filter((p): p is NonNullable<typeof p> => !!p);
             const t = itemTitle(w, label);
             const closed = closedEpics.has(w.id);
             return (
-              <div key={w.id} className={`pm-row ${selected === w.id ? 'is-selected' : ''} ${epic ? 'is-epic' : ''}`} role="button" tabIndex={0}
+              <div key={w.id} className={`pm-row ${selected === w.id ? 'is-selected' : ''} ${epic ? 'is-epic' : ''} ${over === w.id ? (epic ? 'is-drop' : 'is-drop-line') : ''} ${dragId === w.id ? 'is-dragging' : ''}`} role="button" tabIndex={0}
+                draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', w.id); e.dataTransfer.effectAllowed = 'move'; setDragId(w.id); }}
+                onDragEnd={() => { setDragId(null); setOver(null); }}
+                {...dropProps(w.id, () => (epic && dragId !== w.id ? { parent: w.id } : { parent: w.parent_id, before: w }))}
+                title={epic ? 'Arrastra ítems aquí para incluirlos en el capítulo' : undefined}
                 onClick={() => onSelect(w.id)} onKeyDown={(e) => { if (e.key === 'Enter') onSelect(w.id); }} aria-pressed={selected === w.id}>
                 <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>{project.identifier}-{w.sequence_id}</span>
                 <StateIcon group={L.groupOf(w.state_id)} label={L.state.get(w.state_id)?.name} />
@@ -264,7 +332,11 @@ function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc, L, de
                   ) : <VarianceTag v={v} done={done} hasPlan={!!data.deliverables.get(w.id)?.committed_due} />}
                 </span>
                 <span style={{ fontSize: 12, color: v?.kind === 'late' ? 'var(--red)' : 'var(--ink-2)', whiteSpace: 'nowrap' }}>{fmtDate(w.target_date)}</span>
-                <span>{who ? <Avatar name={personName(who)} id={who.id} color={who.color} size={20} /> : null}</span>
+                <span className="pm-avs" title={[who ? `Responsable: ${personName(who)}` : '', helpers.length ? `Apoyo: ${helpers.map(personName).join(', ')}` : ''].filter(Boolean).join(' · ')}>
+                  {who ? <Avatar name={personName(who)} id={who.id} color={who.color} size={20} /> : null}
+                  {helpers.slice(0, 2).map((h) => <Avatar key={h.id} name={personName(h)} id={h.id} color={h.color} size={20} />)}
+                  {helpers.length > 2 && <span className="pm-avmore">+{helpers.length - 2}</span>}
+                </span>
               </div>
             );
           })}
@@ -275,6 +347,17 @@ function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc, L, de
               {' · '}
               <button type="button" className="pm-crumb" style={{ border: 0, background: 'transparent', textDecoration: 'underline' }} onClick={() => startAdd(null, 'epic')}>Agregar capítulo</button>
             </div>
+          )}
+          {closing && m && (
+            <Modal title={`Terminar «${label}»`} onClose={() => setClosing(null)}>
+              <p style={{ margin: '0 0 14px', color: 'var(--ink-2)' }}>
+                La etapa tiene {openCount} ítem{openCount === 1 ? '' : 's'} abierto{openCount === 1 ? '' : 's'}. Si la marcas como terminada sin cerrarlos, seguirán contando como vencidos o pendientes en los tableros.
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="pm-btn" onClick={() => { setModuleState(closing, false); setClosing(null); }}>Solo la etapa</button>
+                <button type="button" className="pm-btn primary" onClick={() => { setModuleState(closing, true); setClosing(null); }}>Cerrar también los {openCount} ítems</button>
+              </div>
+            </Modal>
           )}
           {adding && (
             <form onSubmit={add} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 20px 6px 108px', borderBottom: '1px solid var(--grid-line)' }}>
@@ -300,6 +383,15 @@ function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkItem; proj
   const done = DONE.includes(L.groupOf(w.state_id));
   const v = variance(data, w, done);
   const assignee = (data.assignees.get(w.id) || [])[0] || '';
+  const support = data.support.get(w.id) || [];
+  const addSupport = (pid: string) => {
+    if (!pid || support.includes(pid) || pid === assignee) return;
+    void mutate((d) => { d.support.set(w.id, [...(d.support.get(w.id) || []), pid]); },
+      (pm) => pm.from('work_item_assignees').insert({ work_item_id: w.id, person_id: pid, kind: 'support' }), 'No se pudo agregar el apoyo');
+  };
+  const removeSupport = (pid: string) =>
+    void mutate((d) => { d.support.set(w.id, (d.support.get(w.id) || []).filter((x) => x !== pid)); },
+      (pm) => pm.from('work_item_assignees').delete().eq('work_item_id', w.id).eq('person_id', pid).eq('kind', 'support'), 'No se pudo quitar el apoyo');
   const upd = (patch: Partial<WorkItem>, label = 'No se pudo guardar') =>
     mutate((d) => { const x = d.items.find((y) => y.id === w.id); if (x) Object.assign(x, patch); },
       (pm) => pm.from('work_items').update(patch).eq('id', w.id), label);
@@ -361,15 +453,32 @@ function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkItem; proj
         <dd>
           <select className="pm-select" aria-label="Responsable" value={assignee} onChange={(e) => {
             const pid = e.target.value;
-            void mutate((d) => { d.assignees.set(w.id, pid ? [pid] : []); },
+            void mutate((d) => { d.assignees.set(w.id, pid ? [pid] : []); if (pid) d.support.set(w.id, (d.support.get(w.id) || []).filter((x) => x !== pid)); },
               async (pm) => {
-                const del = await pm.from('work_item_assignees').delete().eq('work_item_id', w.id);
+                const del = await pm.from('work_item_assignees').delete().eq('work_item_id', w.id).eq('kind', 'owner');
                 if (del.error || !pid) return del;
-                return pm.from('work_item_assignees').insert({ work_item_id: w.id, person_id: pid });
+                if (support.includes(pid)) {
+                  const ds = await pm.from('work_item_assignees').delete().eq('work_item_id', w.id).eq('person_id', pid);
+                  if (ds.error) return ds;
+                }
+                return pm.from('work_item_assignees').insert({ work_item_id: w.id, person_id: pid, kind: 'owner' });
               }, 'No se pudo cambiar el responsable');
           }}>
             <option value="">Sin asignar</option>
             {data.people.map((p) => <option key={p.id} value={p.id}>{personName(p)}</option>)}
+          </select>
+        </dd>
+        <dt>Apoyo</dt>
+        <dd style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', padding: '3px 0' }}>
+          {support.map((pid) => { const p = L.person.get(pid); return (
+            <span key={pid} className="pm-person-chip">
+              <Avatar name={personName(p)} id={pid} color={p?.color} size={16} />{personName(p)}
+              <button type="button" aria-label={`Quitar a ${personName(p)} del apoyo`} onClick={() => removeSupport(pid)}>×</button>
+            </span>
+          ); })}
+          <select className="pm-select" aria-label="Agregar apoyo" value="" onChange={(e) => addSupport(e.target.value)} style={{ color: 'var(--ink-3)' }}>
+            <option value="">{support.length ? '+ Agregar' : 'Agregar persona de apoyo'}</option>
+            {data.people.filter((p) => p.id !== assignee && !support.includes(p.id)).map((p) => <option key={p.id} value={p.id}>{personName(p)}</option>)}
           </select>
         </dd>
         <dt>Etapa</dt>
@@ -523,8 +632,14 @@ function Details({ project, pmc, L }: { project: Project; pmc: Pm; L: Lk }) {
       <div style={{ maxWidth: 760, padding: '20px', display: 'grid', gap: 16 }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
           <Field label="Nombre"><input className="pm-input" defaultValue={project.name} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== project.name) void upd({ name: v }); }} /></Field>
-          <Field label="Identificador"><input className="pm-input mono" defaultValue={project.identifier} maxLength={6}
-            onBlur={(e) => { const v = e.target.value.trim().toUpperCase(); if (v && v !== project.identifier) void upd({ identifier: v }); }} /></Field>
+          <Field label="Prefijo de códigos (TFE2 → TFE2-14)"><input id="p-ident" className="pm-input mono" defaultValue={project.identifier} maxLength={10}
+            onBlur={(e) => {
+              const v = e.target.value.trim().toUpperCase();
+              if (!v || v === project.identifier) return;
+              if (!/^[A-Z][A-Z0-9]{1,9}$/.test(v)) { toast('El prefijo debe empezar con letra y tener de 2 a 10 letras o números, sin espacios.'); e.target.value = project.identifier; return; }
+              if (data.projects.some((p) => p.id !== project.id && p.identifier === v)) { toast(`El prefijo ${v} ya lo usa otro proyecto.`); e.target.value = project.identifier; return; }
+              void upd({ identifier: v }).then((ok) => { if (ok) toast(`Los códigos de este proyecto ahora empiezan por ${v}-. El número de cada ítem no cambia.`); });
+            }} /></Field>
           <Field label="Código"><input className="pm-input" defaultValue={project.code || ''} onBlur={(e) => { const v = e.target.value.trim() || null; if (v !== project.code) void upd({ code: v }); }} /></Field>
           {sel('Estado', project.state_id, L.statesOf('project').map((s) => ({ id: s.id, name: s.name })), 'state_id')}
           <Field label="Prioridad">

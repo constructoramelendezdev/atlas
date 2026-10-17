@@ -38,9 +38,9 @@ export interface WorkItem {
 }
 export interface Deliverable { work_item_id: string; committed_due: string | null; sheets_planned: number | null; sheets_delivered: number | null; sheets_changed: number | null }
 export interface Assignment { id: string; project_id: string; module_id: string | null; person_id: string; allocation_pct: number; start_date: string | null; end_date: string | null; status: string; notes: string | null }
-export interface Dashboard { id: string; name: string; owner_id: string | null; is_shared: boolean; is_default: boolean; sort_order: number }
-export type WidgetType = 'kpi' | 'bar' | 'list' | 'capacity' | 'trend';
-export interface Widget { id: string; dashboard_id: string; type: WidgetType; title: string | null; config: Record<string, any>; position: number; width: number }
+export interface Dashboard { id: string; name: string; owner_id: string | null; is_shared: boolean; is_default: boolean; sort_order: number; scope: 'workspace' | 'project' }
+export type WidgetType = 'kpi' | 'bar' | 'list' | 'capacity' | 'trend' | 'query';
+export interface Widget { id: string; dashboard_id: string; type: WidgetType; title: string | null; config: Record<string, any>; position: number; width: number; x: number; y: number; w: number; h: number }
 export interface Snapshot { week_start: string; person_id: string; project_id: string; allocation_pct: number }
 export interface Template { id: string; name: string; module_type_id: string; version_id: string | null }
 
@@ -55,7 +55,10 @@ export interface PmData {
   modules: Module[];
   items: WorkItem[];
   deliverables: Map<string, Deliverable>;
+  /** Responsable(s) por ítem (kind = owner). */
   assignees: Map<string, string[]>;
+  /** Apoyo por ítem (kind = support). */
+  support: Map<string, string[]>;
   people: Person[];
   roles: Role[];
   members: Map<string, { role: string; is_active: boolean }>;
@@ -144,7 +147,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
       q<WorkItem>(pm.from('work_items').select('id,project_id,module_id,parent_id,sequence_id,class,name,description,state_id,priority,start_date,target_date,actual_end,progress,sort_order,created_at')
         .is('deleted_at', null).order('sequence_id').range(0, 9999)),
       q<Deliverable>(pm.from('deliverable_details').select('work_item_id,committed_due,sheets_planned,sheets_delivered,sheets_changed').range(0, 9999)),
-      q(pm.from('work_item_assignees').select('work_item_id,person_id').range(0, 9999)),
+      q(pm.from('work_item_assignees').select('work_item_id,person_id,kind').range(0, 9999)),
       q<Person>(pm.from('people').select('id,full_name,display_name,email,role_id,capacity_pct,color,active,auth_id').order('full_name')),
       q<Role>(pm.from('roles').select('id,name').eq('workspace_id', wsId).eq('active', true).order('sort_order')),
       q(pm.from('workspace_members').select('person_id,role,is_active').eq('workspace_id', wsId)),
@@ -153,8 +156,8 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
       q(pm.from('template_versions').select('id,template_id').eq('is_current', true)),
       q(pm.from('calendars').select('id,is_default').eq('workspace_id', wsId)),
       q(pm.from('complexity_levels').select('level,name,description').eq('workspace_id', wsId).order('level')),
-      q<Dashboard>(pm.from('dashboards').select('id,name,owner_id,is_shared,is_default,sort_order').eq('workspace_id', wsId).order('sort_order')),
-      q<Widget>(pm.from('dashboard_widgets').select('id,dashboard_id,type,title,config,position,width').order('position').range(0, 9999)),
+      q<Dashboard>(pm.from('dashboards').select('id,name,owner_id,is_shared,is_default,sort_order,scope').eq('workspace_id', wsId).order('sort_order')),
+      q<Widget>(pm.from('dashboard_widgets').select('id,dashboard_id,type,title,config,position,width,x,y,w,h').order('position').range(0, 9999)),
       q<Snapshot>(pm.from('capacity_snapshots').select('week_start,person_id,project_id,allocation_pct').eq('workspace_id', wsId)
         .gte('week_start', new Date(Date.now() - 26 * 7 * 864e5).toISOString().slice(0, 10)).range(0, 99999)),
     ]);
@@ -165,7 +168,11 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
     : [];
 
   const assigneeMap = new Map<string, string[]>();
-  assignees.forEach((a) => assigneeMap.set(a.work_item_id, [...(assigneeMap.get(a.work_item_id) || []), a.person_id]));
+  const supportMap = new Map<string, string[]>();
+  assignees.forEach((a) => {
+    const m = a.kind === 'support' ? supportMap : assigneeMap;
+    m.set(a.work_item_id, [...(m.get(a.work_item_id) || []), a.person_id]);
+  });
   const memberMap = new Map<string, { role: string; is_active: boolean }>(members.map((m) => [m.person_id, { role: m.role, is_active: m.is_active }]));
 
   return {
@@ -174,6 +181,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
     states, lookups, macroprojects: macros, moduleTypes: mtypes, projects, modules, items,
     deliverables: new Map(delivs.map((d) => [d.work_item_id, d])),
     assignees: assigneeMap,
+    support: supportMap,
     people: people
       .filter((p) => p.active && memberMap.get(p.id)?.is_active !== false)
       .map((p) => ({ ...p, capacity_pct: p.capacity_pct == null ? null : Number(p.capacity_pct) })),
@@ -184,7 +192,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
     holidays: new Set(hol.map((h) => h.day as string)),
     complexity: cx,
     dashboards: dashes.sort((a, b) => Number(b.is_default) - Number(a.is_default) || Number(a.sort_order) - Number(b.sort_order) || a.name.localeCompare(b.name)),
-    widgets: widgets.map((w) => ({ ...w, position: Number(w.position), width: Number(w.width) })),
+    widgets: widgets.map((w) => ({ ...w, position: Number(w.position), width: Number(w.width), x: Number(w.x), y: Number(w.y), w: Number(w.w), h: Number(w.h) })),
     snapshots: snaps.map((x) => ({ ...x, allocation_pct: Number(x.allocation_pct) || 0 })),
     me: people.find((p) => p.auth_id && p.auth_id === auth.user?.id) || null,
   };
@@ -246,7 +254,7 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     setData((d) => {
       if (!d) return d;
       const next = { ...d, projects: [...d.projects], modules: [...d.modules], items: [...d.items], assignments: [...d.assignments],
-        people: [...d.people], dashboards: [...d.dashboards], widgets: [...d.widgets], deliverables: new Map(d.deliverables), assignees: new Map(d.assignees) };
+        people: [...d.people], dashboards: [...d.dashboards], widgets: [...d.widgets], deliverables: new Map(d.deliverables), assignees: new Map(d.assignees), support: new Map(d.support) };
       local(next);
       return next;
     });
