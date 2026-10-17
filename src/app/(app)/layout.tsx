@@ -4,9 +4,8 @@ import { getServerSupabase } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
-// ATLAS está restringido a administradores del espacio de trabajo mientras se
-// migra. El middleware ya exige sesión; aquí se valida el rol con
-// pm.workspace_role(), la misma regla que aplican las políticas RLS.
+// El middleware exige sesión; aquí se valida que la persona sea miembro del
+// espacio con pm.workspace_role(), la misma regla que aplican las políticas RLS.
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const sb = getServerSupabase();
   if (!sb) redirect('/login');
@@ -21,7 +20,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (wsErr) return <Restricted email={user.email ?? ''} detail={`No se pudo verificar el acceso: ${wsErr.message}`} />;
   const wsId = ws?.[0]?.id as string | undefined;
   const { data: role } = wsId ? await pm.rpc('workspace_role', { p_workspace: wsId }) : { data: null };
-  if (role !== 'admin') return <Restricted email={user.email ?? ''} />;
+  // Cualquier miembro activo del espacio entra; lo que puede ver y editar lo deciden las políticas RLS.
+  if (!role) return <Restricted email={user.email ?? ''} />;
 
   return <Shell>{children}</Shell>;
 }
@@ -51,9 +51,8 @@ function Restricted({ email, detail }: { email: string; detail?: string }) {
       >
         <div style={{ fontSize: 18, fontWeight: 800, marginBottom: 8 }}>Acceso restringido</div>
         <div style={{ fontSize: 13.5, color: '#55524c', lineHeight: 1.55, marginBottom: 18 }}>
-          ATLAS está temporalmente disponible solo para administradores mientras se migra a la
-          nueva versión. Tu cuenta <b>{email}</b> quedó registrada; un administrador te dará acceso
-          cuando esté lista.
+          Tu cuenta <b>{email}</b> quedó registrada, pero todavía no es miembro del espacio de
+          trabajo. Pide a un administrador que te agregue en Ajustes › Personal con este mismo correo.
         </div>
         {detail && (
           <div style={{ fontSize: 11.5, color: '#A8121A', background: '#FCE7E8', borderRadius: 8, padding: '9px 12px', marginBottom: 16 }}>
