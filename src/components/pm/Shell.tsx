@@ -20,7 +20,8 @@ function Toasts() {
 }
 
 function Body({ children }: { children: React.ReactNode }) {
-  const { loading, error, reload } = usePm();
+  const { loading, error, reload, data } = usePm();
+  const cut = data?.truncated || [];
   return (
     <main className="pm-main">
       {loading ? (
@@ -32,7 +33,14 @@ function Body({ children }: { children: React.ReactNode }) {
           <button type="button" className="pm-btn" onClick={() => void reload()}>Reintentar</button>
         </div>
       ) : (
-        children
+        <>
+          {cut.length > 0 && (
+            <div role="alert" style={{ padding: '8px 20px', fontSize: 12.5, background: '#FFF4E5', color: '#8A4B00', borderBottom: '1px solid #F5DDB8' }}>
+              Hay más datos de los que la app puede cargar de una vez ({cut.join(', ')}): algunos totales pueden quedar incompletos. Avísale al administrador.
+            </div>
+          )}
+          {children}
+        </>
       )}
     </main>
   );

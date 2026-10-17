@@ -15,6 +15,8 @@ import {
 } from '@/lib/pm/query';
 import QueryViz from './QueryViz';
 import { Field, Icon, Modal } from './ui';
+import { Select } from './Select';
+import { DateField } from './DateField';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const N = 48, GAP = 6, PAD = 8, MIN = 3;
@@ -432,10 +434,8 @@ function WidgetProps({ d, w, projectId, onTitle, onCfg, onBox, onDuplicate, onRe
   const setRules = (r: Rule[]) => onCfg({ filters: r }, 'cambiar filtros');
   const sel = (label: string, value: string | undefined, opts: { v: string; l: string }[], on: (v: string) => void, empty?: string) => (
     <label className="pm-pf"><span>{label}</span>
-      <select className="pm-input" value={value ?? ''} onChange={(e) => on(e.target.value)}>
-        {empty !== undefined && <option value="">{empty}</option>}
-        {opts.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
-      </select>
+      <Select size="sm" className="pm-sel-block" ariaLabel={label} value={value ?? ''} onChange={on}
+        options={[...(empty !== undefined ? [{ value: '', label: empty }] : []), ...opts.map((o) => ({ value: o.v, label: o.l }))]} />
     </label>
   );
   const grouped = cfg.viz !== 'list';
@@ -501,15 +501,14 @@ function WidgetProps({ d, w, projectId, onTitle, onCfg, onBox, onDuplicate, onRe
         const listId = `dl-${w.id}-${i}`;
         return (
           <div key={i} className="pm-rule">
-            <select className="pm-input" value={r.k} onChange={(e) => { const nf = fieldOf(cfg.src, e.target.value)!; upd({ k: e.target.value, op: OPS[nf.type][0].key, v: '' }); }} aria-label="Campo">
-              {fields.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
-            </select>
-            <select className="pm-input" value={r.op} onChange={(e) => upd({ op: e.target.value })} aria-label="Operador">
-              {ops.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
-            </select>
-            {op?.needs ? (
+            <Select size="sm" className="pm-sel-block" value={r.k} ariaLabel="Campo" onChange={(k) => { const nf = fieldOf(cfg.src, k)!; upd({ k, op: OPS[nf.type][0].key, v: '' }); }}
+              options={fields.map((x) => ({ value: x.key, label: x.label }))} />
+            <Select size="sm" className="pm-sel-block" value={r.op} ariaLabel="Operador" onChange={(o) => upd({ op: o })} options={ops.map((o) => ({ value: o.key, label: o.label }))} />
+            {op?.needs === 'date' ? (
+              <DateField size="sm" className="pm-sel-block" value={r.v} ariaLabel="Valor" onChange={(x) => upd({ v: x || '' })} />
+            ) : op?.needs ? (
               <>
-                <input className="pm-input" key={`${r.k}-${r.op}`} defaultValue={r.v} type={op.needs === 'date' ? 'date' : op.needs === 'days' || f?.type === 'num' ? 'number' : 'text'}
+                <input className="pm-input" key={`${r.k}-${r.op}`} defaultValue={r.v} type={op.needs === 'days' || f?.type === 'num' ? 'number' : 'text'}
                   list={f?.type === 'text' ? listId : undefined} aria-label="Valor" onBlur={(e) => { if (e.target.value !== r.v) upd({ v: e.target.value }); }}
                   onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
                 {f?.type === 'text' && <datalist id={listId}>{distinct(r.k).map((v) => <option key={v} value={v} />)}</datalist>}

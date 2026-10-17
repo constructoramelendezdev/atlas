@@ -8,6 +8,7 @@ import {
   type Project, type ProjectStats, type StateGroup,
 } from '@/lib/pm/data';
 import { Avatar, Empty, Field, FilterChips, GROUP_COLOR, Icon, Modal, Pill, StateIcon, Tag, Th } from '@/components/pm/ui';
+import { Select } from '@/components/pm/Select';
 
 type View = 'active' | 'paused' | 'done' | 'all';
 type Col = 'name' | 'state' | 'stage' | 'progress' | 'lead' | 'segment' | 'complexity' | 'due' | 'items';
@@ -254,24 +255,20 @@ function NewProject({ onClose, onCreated }: { onClose: () => void; onCreated: (i
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
           <Field label="Identificador (opcional)"><input className="pm-input mono" value={f.identifier} maxLength={6} placeholder="Se genera solo" onChange={(e) => setF({ ...f, identifier: e.target.value })} /></Field>
           <Field label="Macroproyecto">
-            <select className="pm-input" value={f.macro} onChange={(e) => setF({ ...f, macro: e.target.value })}>
-              <option value="">—</option>{data.macroprojects.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-            </select>
+            <Select className="pm-sel-block" value={f.macro} onChange={(v) => setF({ ...f, macro: v })} placeholder="—"
+              options={[{ value: '', label: '—' }, ...data.macroprojects.map((m) => ({ value: m.id, label: m.name }))]} />
           </Field>
           <Field label="Tipo">
-            <select className="pm-input" value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>
-              <option value="">—</option>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
+            <Select className="pm-sel-block" value={f.type} onChange={(v) => setF({ ...f, type: v })} placeholder="—"
+              options={[{ value: '', label: '—' }, ...types.map((t) => ({ value: t.id, label: t.name }))]} />
           </Field>
           <Field label="Segmento">
-            <select className="pm-input" value={f.segment} onChange={(e) => setF({ ...f, segment: e.target.value })}>
-              <option value="">—</option>{segments.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
+            <Select className="pm-sel-block" value={f.segment} onChange={(v) => setF({ ...f, segment: v })} placeholder="—"
+              options={[{ value: '', label: '—' }, ...segments.map((t) => ({ value: t.id, label: t.name }))]} />
           </Field>
           <Field label="Líder">
-            <select className="pm-input" value={f.lead} onChange={(e) => setF({ ...f, lead: e.target.value })}>
-              <option value="">—</option>{data.people.map((p) => <option key={p.id} value={p.id}>{personName(p)}</option>)}
-            </select>
+            <Select className="pm-sel-block" value={f.lead} onChange={(v) => setF({ ...f, lead: v })} placeholder="—"
+              options={[{ value: '', label: '—' }, ...data.people.map((p) => ({ value: p.id, label: personName(p) }))]} />
           </Field>
         </div>
         {err && <div style={{ color: 'var(--red)', fontSize: 12.5 }}>{err}</div>}

@@ -8,6 +8,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getBrowserSupabase } from '@/lib/supabase/client';
+import { migrateWidgetConfig } from './migrations';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type StateGroup = 'backlog' | 'triage' | 'unstarted' | 'started' | 'paused' | 'completed' | 'cancelled';
@@ -23,18 +24,18 @@ export interface Project {
   id: string; identifier: string; code: string | null; name: string; description: string | null;
   macroproject_id: string | null; project_type_id: string | null; segment_id: string | null;
   complexity_level: number | null; complexity_note: string | null; state_id: string; priority: Priority;
-  lead_id: string | null; start_date: string | null; target_date: string | null; created_at: string;
+  lead_id: string | null; start_date: string | null; target_date: string | null; created_at: string; updated_at: string;
 }
 export interface Module {
   id: string; project_id: string; module_type_id: string; iteration: number; name: string | null;
   state_id: string; lead_id: string | null; start_date: string | null; target_date: string | null;
-  actual_start: string | null; actual_end: string | null; sort_order: number; duration_factor: number | null;
+  actual_start: string | null; actual_end: string | null; sort_order: number; duration_factor: number | null; updated_at: string;
 }
 export interface WorkItem {
   id: string; project_id: string; module_id: string | null; parent_id: string | null; sequence_id: number;
   class: ItemClass; name: string; description: string | null; state_id: string; priority: Priority;
   start_date: string | null; target_date: string | null; actual_end: string | null; progress: number;
-  sort_order: number; created_at: string;
+  sort_order: number; created_at: string; updated_at: string; standard_workdays: number | null; duration_workdays: number | null;
 }
 export interface Deliverable { work_item_id: string; committed_due: string | null; sheets_planned: number | null; sheets_delivered: number | null; sheets_changed: number | null }
 export interface Assignment { id: string; project_id: string; module_id: string | null; person_id: string; allocation_pct: number; start_date: string | null; end_date: string | null; status: string; notes: string | null }
@@ -42,6 +43,11 @@ export interface Dashboard { id: string; name: string; owner_id: string | null; 
 export type WidgetType = 'kpi' | 'bar' | 'list' | 'capacity' | 'trend' | 'query';
 export interface Widget { id: string; dashboard_id: string; type: WidgetType; title: string | null; config: Record<string, any>; position: number; width: number; x: number; y: number; w: number; h: number }
 export interface Snapshot { week_start: string; person_id: string; project_id: string; allocation_pct: number }
+export interface ItemSchedule { work_item_id: string; planned: string | null; duration_wd: number | null; variance_wd: number | null; late_wd: number | null }
+export interface Notification {
+  id: string; kind: 'assign' | 'support' | 'comment' | 'mention' | 'status'; work_item_id: string | null; project_id: string | null;
+  actor_id: string | null; comment_id: string | null; title: string | null; snippet: string | null; read_at: string | null; created_at: string;
+}
 export interface Template { id: string; name: string; module_type_id: string; version_id: string | null }
 
 export interface PmData {
@@ -70,37 +76,21 @@ export interface PmData {
   dashboards: Dashboard[];
   widgets: Widget[];
   snapshots: Snapshot[];
+  /** Fechas, duración y variación en días hábiles calculadas por la base (pm.v_item_schedule). */
+  schedule: Map<string, ItemSchedule>;
+  favorites: Set<string>; // `${entity}:${id}`
+  notifications: Notification[];
   me: Person | null;
+  truncated: string[];
 }
 
 // ---------------------------------------------------------------------------
-// Fechas en días hábiles (lunes a viernes menos festivos del calendario)
+// Fechas (los días hábiles los calcula la base: pm.v_item_schedule / pm.workdays_many)
 // ---------------------------------------------------------------------------
-const iso = (d: Date) => d.toISOString().slice(0, 10);
 export const todayIso = () => {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 };
-export function isWorkday(day: string, holidays: Set<string>) {
-  const wd = new Date(day + 'T12:00:00Z').getUTCDay();
-  return wd !== 0 && wd !== 6 && !holidays.has(day);
-}
-// Días hábiles de a → b (positivo si b es posterior). Cuenta los días después de a hasta b inclusive.
-export function workdaysBetween(a: string, b: string, holidays: Set<string>) {
-  if (a === b) return 0;
-  const sign = b > a ? 1 : -1;
-  const [from, to] = sign > 0 ? [a, b] : [b, a];
-  let n = 0;
-  const d = new Date(from + 'T12:00:00Z');
-  while (true) {
-    d.setUTCDate(d.getUTCDate() + 1);
-    const s = iso(d);
-    if (s > to) break;
-    if (isWorkday(s, holidays)) n++;
-  }
-  return n * sign;
-}
-
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 export function fmtDate(d: string | null | undefined, withYear?: boolean) {
   if (!d) return '—';
@@ -128,45 +118,64 @@ async function q<T = any>(p: PromiseLike<{ data: any; error: any }>): Promise<T[
   return (data || []) as T[];
 }
 
+// PostgREST devuelve como máximo 1000 filas por consulta: se pagina hasta traerlo todo.
+const PAGE = 1000;
+const HARD_LIMIT = 50000;
+async function all<T = any>(make: (from: number, to: number) => PromiseLike<{ data: any; error: any }>, label: string, truncated: string[]): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; from < HARD_LIMIT; from += PAGE) {
+    const { data, error } = await make(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    out.push(...((data || []) as T[]));
+    if (!data || data.length < PAGE) return out;
+  }
+  truncated.push(label);
+  return out;
+}
+
 async function loadAll(sb: SupabaseClient): Promise<PmData> {
+  const truncated: string[] = [];
   const pm = sb.schema('pm');
   const ws = (await q(pm.from('workspaces').select('id').order('created_at').limit(1)))[0];
   if (!ws) throw new Error('Tu cuenta no pertenece a ningún espacio de trabajo.');
   const wsId = ws.id as string;
   const { data: auth } = await sb.auth.getUser();
 
-  const [teams, states, lookups, macros, mtypes, projects, modules, items, delivs, assignees, people, roles, members, asg, tpls, versions, cals, cx, dashes, widgets, snaps, itypes] =
+  const [teams, states, lookups, macros, mtypes, projects, modules, items, delivs, assignees, people, roles, members, asg, tpls, versions, cals, cx, dashes, widgets, snaps, itypes, sched, favs, notifs] =
     await Promise.all([
       q(pm.from('teams').select('id').eq('workspace_id', wsId).limit(1)),
       q<State>(pm.from('states').select('id,scope,name,group,color,sequence,is_default').eq('workspace_id', wsId).order('sequence')),
       q<Lookup>(pm.from('lookups').select('id,kind,name,sort_order').eq('workspace_id', wsId).order('sort_order')),
       q(pm.from('macroprojects').select('id,name').eq('workspace_id', wsId).order('name')),
       q<ModuleType>(pm.from('module_types').select('id,name,sort_order,is_repeatable').eq('workspace_id', wsId).is('archived_at', null).order('sort_order')),
-      q<Project>(pm.from('projects').select('id,identifier,code,name,description,macroproject_id,project_type_id,segment_id,complexity_level,complexity_note,state_id,priority,lead_id,start_date,target_date,created_at')
-        .eq('workspace_id', wsId).is('deleted_at', null).order('name')),
-      q<Module>(pm.from('modules').select('id,project_id,module_type_id,iteration,name,state_id,lead_id,start_date,target_date,actual_start,actual_end,sort_order,duration_factor').is('deleted_at', null)),
-      q<WorkItem>(pm.from('work_items').select('id,project_id,module_id,parent_id,sequence_id,class,name,description,state_id,priority,start_date,target_date,actual_end,progress,sort_order,created_at')
-        .is('deleted_at', null).order('sequence_id').range(0, 9999)),
-      q<Deliverable>(pm.from('deliverable_details').select('work_item_id,committed_due,sheets_planned,sheets_delivered,sheets_changed').range(0, 9999)),
-      q(pm.from('work_item_assignees').select('work_item_id,person_id,kind').range(0, 9999)),
+      all<Project>((a, b) => pm.from('projects').select('id,identifier,code,name,description,macroproject_id,project_type_id,segment_id,complexity_level,complexity_note,state_id,priority,lead_id,start_date,target_date,created_at,updated_at')
+        .eq('workspace_id', wsId).is('deleted_at', null).order('name').order('id').range(a, b), 'proyectos', truncated),
+      all<Module>((a, b) => pm.from('modules').select('id,project_id,module_type_id,iteration,name,state_id,lead_id,start_date,target_date,actual_start,actual_end,sort_order,duration_factor,updated_at').is('deleted_at', null).order('id').range(a, b), 'etapas', truncated),
+      all<WorkItem>((a, b) => pm.from('work_items').select('id,project_id,module_id,parent_id,sequence_id,class,name,description,state_id,priority,start_date,target_date,actual_end,progress,sort_order,created_at,updated_at,standard_workdays,duration_workdays')
+        .is('deleted_at', null).order('id').range(a, b), 'ítems', truncated),
+      all<Deliverable>((a, b) => pm.from('deliverable_details').select('work_item_id,committed_due,sheets_planned,sheets_delivered,sheets_changed').order('work_item_id').range(a, b), 'entregables', truncated),
+      all((a, b) => pm.from('work_item_assignees').select('work_item_id,person_id,kind').order('work_item_id').order('person_id').range(a, b), 'asignados', truncated),
       q<Person>(pm.from('people').select('id,full_name,display_name,email,role_id,capacity_pct,color,active,auth_id').order('full_name')),
       q<Role>(pm.from('roles').select('id,name').eq('workspace_id', wsId).eq('active', true).order('sort_order')),
       q(pm.from('workspace_members').select('person_id,role,is_active').eq('workspace_id', wsId)),
-      q<Assignment>(pm.from('assignments').select('id,project_id,module_id,person_id,allocation_pct,start_date,end_date,status,notes')),
+      all<Assignment>((a, b) => pm.from('assignments').select('id,project_id,module_id,person_id,allocation_pct,start_date,end_date,status,notes').order('id').range(a, b), 'asignaciones', truncated),
       q(pm.from('templates').select('id,name,module_type_id').eq('workspace_id', wsId).is('archived_at', null)),
       q(pm.from('template_versions').select('id,template_id').eq('is_current', true)),
       q(pm.from('calendars').select('id,is_default').eq('workspace_id', wsId)),
       q(pm.from('complexity_levels').select('level,name,description').eq('workspace_id', wsId).order('level')),
       q<Dashboard>(pm.from('dashboards').select('id,name,owner_id,is_shared,is_default,sort_order,scope,project_id').eq('workspace_id', wsId).order('sort_order')),
-      q<Widget>(pm.from('dashboard_widgets').select('id,dashboard_id,type,title,config,position,width,x,y,w,h').order('position').range(0, 9999)),
-      q<Snapshot>(pm.from('capacity_snapshots').select('week_start,person_id,project_id,allocation_pct').eq('workspace_id', wsId)
-        .gte('week_start', new Date(Date.now() - 26 * 7 * 864e5).toISOString().slice(0, 10)).range(0, 99999)),
+      all<Widget>((a, b) => pm.from('dashboard_widgets').select('id,dashboard_id,type,title,config,position,width,x,y,w,h').order('id').range(a, b), 'widgets', truncated),
+      all<Snapshot>((a, b) => pm.from('capacity_snapshots').select('week_start,person_id,project_id,allocation_pct').eq('workspace_id', wsId)
+        .gte('week_start', new Date(Date.now() - 26 * 7 * 864e5).toISOString().slice(0, 10)).order('week_start').order('person_id').order('project_id').range(a, b), 'historial', truncated),
       q(pm.from('work_item_types').select('id,name,class,sort_order').eq('workspace_id', wsId).order('sort_order')),
+      all<ItemSchedule>((a, b) => pm.from('v_item_schedule').select('work_item_id,planned,duration_wd,variance_wd,late_wd').order('work_item_id').range(a, b), 'fechas', truncated),
+      q(pm.from('favorites').select('entity,entity_id')),
+      q<Notification>(pm.from('notifications').select('id,kind,work_item_id,project_id,actor_id,comment_id,title,snippet,read_at,created_at').order('created_at', { ascending: false }).limit(300)),
     ]);
 
   const cal = cals.find((c) => c.is_default) || cals[0];
   const hol = cal
-    ? await q(pm.from('calendar_exceptions').select('day').eq('calendar_id', cal.id).eq('is_workday', false).range(0, 9999))
+    ? await all((a, b) => pm.from('calendar_exceptions').select('day').eq('calendar_id', cal.id).eq('is_workday', false).order('day').range(a, b), 'festivos', truncated)
     : [];
 
   const assigneeMap = new Map<string, string[]>();
@@ -194,9 +203,14 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
     holidays: new Set(hol.map((h) => h.day as string)),
     complexity: cx,
     dashboards: dashes.sort((a, b) => Number(b.is_default) - Number(a.is_default) || Number(a.sort_order) - Number(b.sort_order) || a.name.localeCompare(b.name)),
-    widgets: widgets.map((w) => ({ ...w, position: Number(w.position), width: Number(w.width), x: Number(w.x), y: Number(w.y), w: Number(w.w), h: Number(w.h) })),
+    widgets: widgets.map((w) => ({ ...w, config: w.type === 'query' ? migrateWidgetConfig(w.config) : w.config, position: Number(w.position), width: Number(w.width), x: Number(w.x), y: Number(w.y), w: Number(w.w), h: Number(w.h) }))
+      .sort((a, b) => a.position - b.position),
     snapshots: snaps.map((x) => ({ ...x, allocation_pct: Number(x.allocation_pct) || 0 })),
+    schedule: new Map(sched.map((x) => [x.work_item_id, x])),
+    favorites: new Set(favs.map((f) => `${f.entity}:${f.entity_id}`)),
+    notifications: notifs,
     me: people.find((p) => p.auth_id && p.auth_id === auth.user?.id) || null,
+    truncated,
   };
 }
 
@@ -216,6 +230,16 @@ interface Ctx {
   dismiss: (id: number) => void;
   /** Escritura optimista: aplica `local` y luego `remote`; si falla, recarga y avisa. */
   mutate: (local: (d: PmData) => void, remote: (pm: ReturnType<SupabaseClient['schema']>) => PromiseLike<{ error: any }>, errorLabel: string) => Promise<boolean>;
+  /**
+   * Guarda cambios en una fila verificando que nadie la haya cambiado desde
+   * que se cargó (columna updated_at). Si hubo cambio ajeno, no escribe,
+   * recarga y avisa. Después refresca las fechas del proyecto (roll-up).
+   */
+  saveRow: (table: 'work_items' | 'projects' | 'modules', id: string, patch: Record<string, unknown>, errorLabel: string) => Promise<boolean>;
+  /** Llama una función RPC; si falla por conflicto (40001) recarga y avisa. */
+  rpc: (fn: string, args: Record<string, unknown>, errorLabel: string) => Promise<{ ok: boolean; data: any }>;
+  /** Vuelve a leer fechas, updated_at y variación de los ítems de un proyecto (tras roll-ups de la base). */
+  refreshProject: (projectId: string) => Promise<void>;
 }
 
 const PmContext = createContext<Ctx | null>(null);
@@ -269,8 +293,72 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     return true;
   }, [sb, toast, reload]);
 
-  const value = useMemo(() => ({ data, error, loading, reload, sb, toasts, toast, dismiss, mutate }),
-    [data, error, loading, reload, sb, toasts, toast, dismiss, mutate]);
+  const dataRef = useRef<PmData | null>(null);
+  dataRef.current = data;
+
+  const refreshProject = useCallback<Ctx['refreshProject']>(async (projectId) => {
+    if (!sb) return;
+    const pm = sb.schema('pm');
+    const [{ data: its }, { data: mods }, { data: sch }] = await Promise.all([
+      pm.from('work_items').select('id,start_date,target_date,actual_end,updated_at,duration_workdays').eq('project_id', projectId).is('deleted_at', null),
+      pm.from('modules').select('id,start_date,target_date,actual_start,actual_end,updated_at').eq('project_id', projectId).is('deleted_at', null),
+      pm.from('v_item_schedule').select('work_item_id,planned,duration_wd,variance_wd,late_wd').in('work_item_id', (dataRef.current?.items || []).filter((w) => w.project_id === projectId).map((w) => w.id)),
+    ]);
+    setData((d) => {
+      if (!d) return d;
+      const im = new Map((its || []).map((x: any) => [x.id, x]));
+      const mm = new Map((mods || []).map((x: any) => [x.id, x]));
+      const schedule = new Map(d.schedule);
+      (sch || []).forEach((x: any) => schedule.set(x.work_item_id, x));
+      return {
+        ...d, schedule,
+        items: d.items.map((w) => (im.has(w.id) ? { ...w, ...(im.get(w.id) as object) } : w)),
+        modules: d.modules.map((m) => (mm.has(m.id) ? { ...m, ...(mm.get(m.id) as object) } : m)),
+      };
+    });
+  }, [sb]);
+
+  const conflict = useCallback(() => {
+    toast('Otra persona cambió esto mientras lo editabas. Se recargaron los datos: revisa y vuelve a aplicar tu cambio.');
+    void reload();
+  }, [toast, reload]);
+
+  const saveRow = useCallback<Ctx['saveRow']>(async (table, id, patch, label) => {
+    if (!sb) return false;
+    const d = dataRef.current;
+    const list: any[] = table === 'work_items' ? d?.items || [] : table === 'projects' ? d?.projects || [] : d?.modules || [];
+    const row = list.find((x) => x.id === id);
+    const known = row?.updated_at as string | undefined;
+    const key = table === 'work_items' ? 'items' : table;
+    setData((cur) => {
+      if (!cur) return cur;
+      return { ...cur, [key]: (cur as any)[key].map((x: any) => (x.id === id ? { ...x, ...patch } : x)) } as PmData;
+    });
+    let qb = sb.schema('pm').from(table).update(patch).eq('id', id);
+    if (known) qb = qb.eq('updated_at', known);
+    const { data: res, error: err } = await qb.select('updated_at');
+    if (err) { toast(`${label}: ${err.message}`); void reload(); return false; }
+    if (!res || !res.length) { conflict(); return false; }
+    const stamp = (res[0] as any).updated_at;
+    setData((cur) => (cur ? { ...cur, [key]: (cur as any)[key].map((x: any) => (x.id === id ? { ...x, updated_at: stamp } : x)) } as PmData : cur));
+    const projectId = table === 'projects' ? id : row?.project_id;
+    if (projectId && table !== 'projects') void refreshProject(projectId);
+    return true;
+  }, [sb, toast, reload, conflict, refreshProject]);
+
+  const rpc = useCallback<Ctx['rpc']>(async (fn, args, label) => {
+    if (!sb) return { ok: false, data: null };
+    const { data: res, error: err } = await sb.schema('pm').rpc(fn, args);
+    if (err) {
+      if (err.code === '40001' || /conflicto/.test(err.message)) conflict();
+      else { toast(`${label}: ${err.message}`); void reload(); }
+      return { ok: false, data: null };
+    }
+    return { ok: true, data: res };
+  }, [sb, toast, reload, conflict]);
+
+  const value = useMemo(() => ({ data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject }),
+    [data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject]);
   return <PmContext.Provider value={value}>{children}</PmContext.Provider>;
 }
 

@@ -12,6 +12,9 @@ import {
   type FieldDef, type Row, type Rule, type SourceKey,
 } from '@/lib/pm/query';
 import { Field, Icon, Modal } from '@/components/pm/ui';
+import { Select } from './Select';
+import { DateField } from './DateField';
+import { migrateViewDisplay, VIEW_DISPLAY_VERSION } from '@/lib/pm/migrations';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Level = 'projects' | 'stages' | 'items';
@@ -79,7 +82,7 @@ export default function GanttView({ projectId }: { projectId?: string }) {
   const loadViews = useCallback(async () => {
     if (!sb || !data) return;
     const { data: rows } = await sb.schema('pm').from('views').select('id,name,access,owner_id,filters,display').eq('workspace_id', data.wsId).is('project_id', null).order('sort_order');
-    setViews(((rows || []) as SavedView[]).filter((x) => x.display?.kind === KIND));
+    setViews(((rows || []) as SavedView[]).map((x) => ({ ...x, display: migrateViewDisplay(x.display) })).filter((x) => x.display?.kind === KIND));
   }, [sb, data?.wsId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void loadViews(); }, [loadViews]);
   const [scrolled, setScrolled] = useState('');
@@ -192,7 +195,7 @@ export default function GanttView({ projectId }: { projectId?: string }) {
   const updateView = async () => {
     if (!sb || !active) return;
     const { rules, logic, ...display } = v;
-    const { error } = await sb.schema('pm').from('views').update({ filters: { rules, logic }, display: { kind: KIND, ...display } }).eq('id', active);
+    const { error } = await sb.schema('pm').from('views').update({ filters: { rules, logic }, display: { kind: KIND, ...display, v: VIEW_DISPLAY_VERSION } }).eq('id', active);
     if (error) toast(`No se pudo guardar la vista: ${error.message}`); else { toast('Vista actualizada'); void loadViews(); }
   };
   const deleteView = async () => {
@@ -228,28 +231,12 @@ export default function GanttView({ projectId }: { projectId?: string }) {
       </header>
 
       <div className="pm-gtools">
-        <label>Nivel
-          <select className="pm-input" value={v.level} onChange={(e) => { const level = e.target.value as Level; const fs = fieldsOf(level); set({ level, rules: [], group: fs.some((f) => f.key === v.group) || (level === 'items' && v.group === TREE) ? v.group : projectId ? 'stage' : 'project', color: fs.some((f) => f.key === v.color) ? v.color : 'stategroup' }); }}>
-            {levels.map((l) => <option key={l.key} value={l.key}>{l.label}</option>)}
-          </select>
-        </label>
-        <label>Agrupar por
-          <select className="pm-input" value={v.group} onChange={(e) => set({ group: e.target.value })}>
-            <option value="">Sin agrupar</option>
-            {v.level === 'items' && <option value={TREE}>Jerarquía (etapa › capítulo › tarea)</option>}
-            {textFields.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
-          </select>
-        </label>
-        <label>Color por
-          <select className="pm-input" value={v.color} onChange={(e) => set({ color: e.target.value })}>
-            {textFields.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
-          </select>
-        </label>
-        <label>Escala
-          <select className="pm-input" value={v.scale} onChange={(e) => set({ scale: e.target.value as Scale })}>
-            <option value="week">Semanas</option><option value="month">Meses</option><option value="quarter">Trimestres</option>
-          </select>
-        </label>
+        <Select<Level> label="Nivel" value={v.level} options={levels.map((l) => ({ value: l.key as Level, label: l.label }))} onChange={(level) => { const fs = fieldsOf(level); set({ level, rules: [], group: fs.some((f) => f.key === v.group) || (level === 'items' && v.group === TREE) ? v.group : projectId ? 'stage' : 'project', color: fs.some((f) => f.key === v.color) ? v.color : 'stategroup' }); }} />
+        <Select label="Agrupar por" value={v.group} onChange={(g) => set({ group: g })} menuWidth={260}
+          options={[{ value: '', label: 'Sin agrupar' }, ...(v.level === 'items' ? [{ value: TREE, label: 'Jerarquía (etapa › capítulo › tarea)' }] : []), ...textFields.map((f) => ({ value: f.key, label: f.label }))]} />
+        <Select label="Color por" value={v.color} onChange={(c) => set({ color: c })} options={textFields.map((f) => ({ value: f.key, label: f.label }))} />
+        <Select<Scale> label="Escala" value={v.scale} onChange={(sc) => set({ scale: sc })}
+          options={[{ value: 'week', label: 'Semanas' }, { value: 'month', label: 'Meses' }, { value: 'quarter', label: 'Trimestres' }]} />
         <label className="pm-check" style={{ alignSelf: 'end', height: 30 }}><input type="checkbox" checked={v.hideDone} onChange={(e) => set({ hideDone: e.target.checked })} />Ocultar terminados</label>
         {tree && (
           <>
@@ -380,9 +367,8 @@ function RuleBar({ level, rules, logic, rows, onChange }: { level: Level; rules:
     <div className="pm-fbar" style={{ minHeight: 40 }}>
       <span>Filtros:</span>
       {rules.length > 1 && (
-        <select className="pm-select" value={logic} onChange={(e) => onChange(rules, e.target.value as 'all' | 'any')} aria-label="Lógica de filtros">
-          <option value="all">cumplir todos</option><option value="any">cumplir alguno</option>
-        </select>
+        <Select<'all' | 'any'> variant="inline" size="sm" value={logic} onChange={(l) => onChange(rules, l)} ariaLabel="Lógica de filtros"
+          options={[{ value: 'all', label: 'cumplir todos' }, { value: 'any', label: 'cumplir alguno' }]} />
       )}
       {rules.map((r, i) => (
         <span key={i} className="pm-fchip">
@@ -411,24 +397,20 @@ function RuleModal({ fields, rule, rows, onSave, onClose }: { fields: FieldDef[]
     <Modal title="Filtro" onClose={onClose}>
       <form style={{ display: 'grid', gap: 12 }} onSubmit={(e) => { e.preventDefault(); onSave({ ...r, op: op.key }); }}>
         <Field label="Campo">
-          <select className="pm-input" value={r.k} onChange={(e) => { const nf = fields.find((x) => x.key === e.target.value)!; setR({ k: nf.key, op: OPS[nf.type][0].key, v: '' }); }}>
-            {fields.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
-          </select>
+          <Select className="pm-sel-block" value={r.k} onChange={(k) => { const nf = fields.find((x) => x.key === k)!; setR({ k: nf.key, op: OPS[nf.type][0].key, v: '' }); }}
+            options={fields.map((x) => ({ value: x.key, label: x.label }))} />
         </Field>
         <Field label="Condición">
-          <select className="pm-input" value={op.key} onChange={(e) => setR({ ...r, op: e.target.value })}>
-            {ops.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
-          </select>
+          <Select className="pm-sel-block" value={op.key} onChange={(o) => setR({ ...r, op: o })} options={ops.map((o) => ({ value: o.key, label: o.label }))} />
         </Field>
         {op.needs && (
           <Field label={op.needs === 'days' ? 'Días' : op.needs === 'date' ? 'Fecha' : 'Valor'}>
             {f.type === 'text' && (op.key === '=' || op.key === '≠') ? (
-              <select className="pm-input" value={r.v} onChange={(e) => setR({ ...r, v: e.target.value })}>
-                <option value="">Elige…</option>
-                {values.map((x) => <option key={x} value={x}>{x}</option>)}
-              </select>
+              <Select className="pm-sel-block" value={r.v} onChange={(x) => setR({ ...r, v: x })} options={values.map((x) => ({ value: x, label: x }))} />
+            ) : op.needs === 'date' ? (
+              <DateField className="pm-sel-block" value={r.v} onChange={(x) => setR({ ...r, v: x || '' })} />
             ) : (
-              <input className="pm-input" type={op.needs === 'date' ? 'date' : op.needs === 'days' || f.type === 'num' ? 'number' : 'text'} value={r.v} onChange={(e) => setR({ ...r, v: e.target.value })} />
+              <input className="pm-input" type={op.needs === 'days' || f.type === 'num' ? 'number' : 'text'} value={r.v} onChange={(e) => setR({ ...r, v: e.target.value })} />
             )}
           </Field>
         )}
@@ -455,7 +437,7 @@ function SaveView({ v, kind, onClose, onSaved }: { v: GView; kind: string; onClo
     const id = crypto.randomUUID();
     const { error } = await sb.schema('pm').from('views').insert({
       id, workspace_id: data.wsId, owner_id: data.me.id, name: name.trim(), access: shared ? 'workspace' : 'private',
-      filters: { rules, logic }, display: { kind, ...display },
+      filters: { rules, logic }, display: { kind, ...display, v: VIEW_DISPLAY_VERSION },
     });
     setBusy(false);
     if (error) { toast(`No se pudo guardar la vista: ${error.message}`); return; }

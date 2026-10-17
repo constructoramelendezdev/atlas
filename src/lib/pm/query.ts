@@ -2,7 +2,7 @@
 // (datos → filtros → agrupación → medida → gráfico), como el visor BIM.
 // Los conjuntos de datos se derivan de PmData en el cliente.
 
-import { DONE, itemTitle, personLoad, todayIso, workdaysBetween, type PmData, type StateGroup } from './data';
+import { DONE, itemTitle, personLoad, todayIso, type PmData, type StateGroup } from './data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type FieldType = 'text' | 'num' | 'date';
@@ -185,8 +185,8 @@ export function buildRows(d: PmData, src: SourceKey, projectId?: string | null):
       const committed = deliv?.committed_due ?? null;
       const plan = committed || w.target_date;
       const ontime = w.actual_end ? (plan ? (w.actual_end <= plan ? 'A tiempo' : 'Tarde') : 'Sin fecha planeada') : null;
-      const ref = w.actual_end || (!done ? today : null);
-      const variance = committed && ref ? workdaysBetween(committed, w.actual_end || w.target_date || ref, d.holidays) : null;
+      const sch = d.schedule.get(w.id);
+      const variance = sch ? (sch.variance_wd ?? sch.late_wd ?? null) : null;
       let parent = w.parent_id ? item.get(w.parent_id) : undefined;
       while (parent && parent.class !== 'epic' && parent.parent_id) parent = item.get(parent.parent_id);
       const all = [...new Set([...(owner ? [owner] : []), ...support])];
@@ -211,7 +211,7 @@ export function buildRows(d: PmData, src: SourceKey, projectId?: string | null):
         [`${SORT_KEY}target_month`]: w.target_date?.slice(0, 7), [`${SORT_KEY}actual_month`]: w.actual_end?.slice(0, 7),
         ontime, ontime_pct: ontime === 'A tiempo' ? 100 : ontime === 'Tarde' ? 0 : null,
         variance,
-        duration: w.start_date && w.target_date ? workdaysBetween(w.start_date, w.target_date, d.holidays) + 1 : null,
+        duration: sch?.duration_wd ?? null,
         sheets: deliv?.sheets_planned ?? null,
         segment: p?.segment_id ? lookup.get(p.segment_id) ?? null : null,
         complexity: p?.complexity_level != null ? cx.get(p.complexity_level) ?? String(p.complexity_level) : null,

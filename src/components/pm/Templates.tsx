@@ -8,9 +8,10 @@
 //   versión nueva; las etapas ya creadas conservan la versión con que nacieron.
 
 import { useEffect, useMemo, useState } from 'react';
-import { usePm, workdaysBetween, type PmData } from '@/lib/pm/data';
+import { usePm, type PmData } from '@/lib/pm/data';
 import type { ParsedNode } from '@/lib/import/parseSchedule';
 import { Field, Icon, Modal } from './ui';
+import { Select } from './Select';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Cls = 'epic' | 'task' | 'milestone' | 'deliverable';
@@ -316,9 +317,8 @@ function Editor({ d, draft, setDraft, onClose, onSaved }: { d: PmData; draft: Dr
       <div className="pm-tpl-head">
         <button type="button" className="pm-btn" onClick={onClose}>← Plantillas</button>
         <input className="pm-input" style={{ maxWidth: 320, fontWeight: 600 }} placeholder="Nombre de la plantilla" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} disabled={!isAdmin} />
-        <select className="pm-input" style={{ maxWidth: 220 }} value={draft.moduleType} onChange={(e) => setDraft({ ...draft, moduleType: e.target.value })} disabled={!isAdmin} aria-label="Etapa">
-          {d.moduleTypes.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-        </select>
+        <Select style={{ maxWidth: 220 }} value={draft.moduleType} onChange={(v) => setDraft({ ...draft, moduleType: v })} disabled={!isAdmin} ariaLabel="Etapa"
+          options={d.moduleTypes.map((m) => ({ value: m.id, label: m.name }))} />
         <span style={{ fontSize: 12, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>{rows.length} filas · {total} días hábiles{draft.version ? ` · editando v${draft.version}` : ''}</span>
         {isAdmin && (
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
@@ -357,9 +357,8 @@ function Editor({ d, draft, setDraft, onClose, onSaved }: { d: PmData; draft: Dr
                   </td>
                   <td>
                     {parentRow ? <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{r.depth === 0 ? 'Capítulo' : 'Tarea con subtareas'}</span> : (
-                      <select className="pm-select" value={r.cls === 'epic' ? 'task' : r.cls} disabled={!isAdmin} onChange={(e) => upd(i, { cls: e.target.value as Cls, ...(e.target.value === 'milestone' ? { dur: 0 } : {}) })}>
-                        {(['task', 'milestone', 'deliverable'] as Cls[]).map((c) => <option key={c} value={c}>{r.depth >= 2 && c === 'task' ? 'Subtarea' : CLS_LABEL[c]}</option>)}
-                      </select>
+                      <Select<Cls> variant="inline" size="sm" ariaLabel="Tipo" value={r.cls === 'epic' ? 'task' : r.cls} disabled={!isAdmin} onChange={(c) => upd(i, { cls: c, ...(c === 'milestone' ? { dur: 0 } : {}) })}
+                        options={(['task', 'milestone', 'deliverable'] as Cls[]).map((c) => ({ value: c, label: r.depth >= 2 && c === 'task' ? 'Subtarea' : CLS_LABEL[c] }))} />
                     )}
                   </td>
                   <td className="num">
@@ -375,10 +374,8 @@ function Editor({ d, draft, setDraft, onClose, onSaved }: { d: PmData; draft: Dr
                   <td className="num" style={{ color: 'var(--ink-3)' }}>{sch.finish[i]}</td>
                   <td>{parentRow ? null : <input className="pm-ghost-input mono" value={r.preds} placeholder="—" disabled={!isAdmin} onChange={(e) => upd(i, { preds: e.target.value })} aria-label={`Predecesoras de la fila ${i + 1}`} />}</td>
                   <td>
-                    <select className="pm-select" value={r.role} disabled={!isAdmin} onChange={(e) => upd(i, { role: e.target.value })} style={{ maxWidth: 140 }}>
-                      <option value="">—</option>
-                      {d.roles.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                    </select>
+                    <Select variant="inline" size="sm" ariaLabel="Rol" value={r.role} disabled={!isAdmin} onChange={(v) => upd(i, { role: v })} style={{ maxWidth: 140 }}
+                      options={[{ value: '', label: '—' }, ...d.roles.map((x) => ({ value: x.id, label: x.name }))]} />
                   </td>
                   <td>
                     <div className="pm-tpl-bar" style={{ width: Math.max(1, total) * scale }}>
@@ -429,7 +426,7 @@ function wbsOf(rows: ERow[], i: number) {
 
 /* -------------------------------------------------------------------------- */
 function ImportModal({ d, onClose, onLoaded }: { d: PmData; onClose: () => void; onLoaded: (dr: Draft) => void }) {
-  const { toast } = usePm();
+  const { toast, sb } = usePm();
   const [code, setCode] = useState('GDIS');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -457,11 +454,19 @@ function ImportModal({ d, onClose, onLoaded }: { d: PmData; onClose: () => void;
       walk(nodes, 0);
       const first = flat.map((x) => x.n.start).filter((x): x is string => !!x).sort()[0];
       const pos = new Map(flat.map((x, i) => [x.n.srcId, i + 1]));
-      const rows: ERow[] = flat.map(({ n, depth }) => {
-        const dur = n.isMilestone ? 0 : n.durationDays ?? (n.start && n.end ? workdaysBetween(n.start, n.end, d.holidays) + 1 : 1);
+      // Días hábiles calculados por la base (única fuente): duración y desfase de cada fila
+      const pairs = flat.flatMap(({ n }) => [
+        { a: n.start || first || null, b: n.end || n.start || first || null },
+        { a: first || null, b: n.start || first || null },
+      ]);
+      const { data: wd, error: e2 } = sb ? await sb.schema('pm').rpc('workdays_many', { p_pairs: pairs }) : { data: null, error: null };
+      if (e2) throw new Error(e2.message);
+      const W = (wd || []) as (number | null)[];
+      const rows: ERow[] = flat.map(({ n, depth }, i) => {
+        const dur = n.isMilestone ? 0 : n.durationDays ?? (n.start && n.end ? (W[i * 2] ?? 0) + 1 : 1);
         return {
           key: uid(), depth, title: n.title, cls: n.children.length ? 'epic' : n.isMilestone ? 'milestone' : 'task', dur: Math.max(0, dur),
-          manualStart: first && n.start ? Math.max(0, workdaysBetween(first, n.start, d.holidays)) : 0, role: '',
+          manualStart: first && n.start ? Math.max(0, W[i * 2 + 1] ?? 0) : 0, role: '',
           preds: n.deps.filter((x) => pos.has(x.srcId)).map((x) => predText(pos.get(x.srcId)!, x.type.toLowerCase(), x.lag)).join(', '),
         };
       });
@@ -477,7 +482,7 @@ function ImportModal({ d, onClose, onLoaded }: { d: PmData; onClose: () => void;
         <p className="pm-help">Acepta el <b>PDF</b> exportado de Project (como hasta ahora) o el <b>XML</b> de Project (Archivo → Guardar como → XML). Solo se toman las filas cuyo responsable contiene el código de diseño, con sus fases. Después de importar puedes revisar, borrar o ajustar filas antes de guardar.</p>
         <Field label="Código del responsable de diseño"><input className="pm-input mono" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="GDIS" /></Field>
         <Field label="Etapa de la plantilla">
-          <select className="pm-input" value={mt} onChange={(e) => setMt(e.target.value)}>{d.moduleTypes.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+          <Select className="pm-sel-block" value={mt} onChange={setMt} options={d.moduleTypes.map((m) => ({ value: m.id, label: m.name }))} />
         </Field>
         <label className="pm-drop">
           <input type="file" accept=".pdf,.xml,.mpp" style={{ display: 'none' }} disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = ''; }} />

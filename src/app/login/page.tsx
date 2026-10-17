@@ -3,9 +3,9 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { getBrowserSupabase, supabaseConfigured } from '@/lib/supabase/client';
-import { ACCENT } from '@/lib/design/tokens';
+const ACCENT = '#C00000';
 
-type Mode = 'signin' | 'signup';
+type Mode = 'signin' | 'signup' | 'forgot';
 
 export default function LoginPage() {
   return (
@@ -52,7 +52,13 @@ function LoginInner() {
     }
     setBusy(true);
     try {
-      if (mode === 'signin') {
+      if (mode === 'forgot') {
+        // El enlace del correo vuelve a /auth/reset, donde se elige la nueva contraseña.
+        const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/auth/reset` });
+        if (error) throw error;
+        setMsg('Si el correo está registrado, te llegará un enlace para crear una contraseña nueva. Ábrelo en este mismo navegador.');
+        setMode('signin');
+      } else if (mode === 'signin') {
         const { error } = await sb.auth.signInWithPassword({ email, password });
         if (error) throw error;
         router.replace(next);
@@ -156,7 +162,7 @@ function LoginInner() {
         </div>
 
         <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
-          {mode === 'signin' ? 'Inicia sesión' : 'Crea tu cuenta'}
+          {mode === 'signin' ? 'Inicia sesión' : mode === 'forgot' ? 'Recupera tu contraseña' : 'Crea tu cuenta'}
         </div>
         <div style={{ fontSize: 12.5, color: '#8d8983', marginBottom: 20 }}>
           Rastreador de proyectos, hitos, entregables y capacidad del equipo.
@@ -197,8 +203,16 @@ function LoginInner() {
               placeholder="nombre@constructoramelendez.com"
             />
           </div>
-          <div>
-            <label style={lbl}>Contraseña</label>
+          {mode !== 'forgot' && <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+              <label style={lbl}>Contraseña</label>
+              {mode === 'signin' && (
+                <button type="button" onClick={() => { setMode('forgot'); setErr(null); setMsg(null); }}
+                  style={{ border: 'none', background: 'transparent', color: ACCENT, fontWeight: 600, cursor: 'pointer', fontSize: 11.5, padding: 0 }}>
+                  ¿Olvidaste tu contraseña?
+                </button>
+              )}
+            </div>
             <input
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -207,7 +221,7 @@ function LoginInner() {
               style={inp}
               placeholder="••••••••"
             />
-          </div>
+          </div>}
           {err && (
             <div style={{ fontSize: 11.5, color: '#A8121A', background: '#FCE7E8', borderRadius: 8, padding: '9px 12px' }}>
               {err}
@@ -234,12 +248,12 @@ function LoginInner() {
               boxShadow: '0 2px 8px rgba(216,30,39,.28)',
             }}
           >
-            {busy ? 'Un momento…' : mode === 'signin' ? 'Entrar' : 'Registrarme'}
+            {busy ? 'Un momento…' : mode === 'signin' ? 'Entrar' : mode === 'forgot' ? 'Enviarme el enlace' : 'Registrarme'}
           </button>
         </form>
 
         <div style={{ marginTop: 18, fontSize: 12.5, color: '#8d8983', textAlign: 'center' }}>
-          {mode === 'signin' ? '¿No tienes cuenta? ' : '¿Ya tienes cuenta? '}
+          {mode === 'signin' ? '¿No tienes cuenta? ' : mode === 'forgot' ? '¿La recordaste? ' : '¿Ya tienes cuenta? '}
           <button
             onClick={() => {
               setMode(mode === 'signin' ? 'signup' : 'signin');

@@ -173,6 +173,7 @@ export default function Sidebar() {
         <Section id="settings" label="Ajustes" href="/ajustes" active={path.startsWith('/ajustes')}>
           <Item href="/ajustes" label="General" active={at('/ajustes', 's', null) || at('/ajustes', 's', 'general')} />
           <Item href="/ajustes?s=phases" label="Etapas y plantillas" active={at('/ajustes', 's', 'phases')} />
+          <Item href="/ajustes?s=factors" label="Factores de duración" active={at('/ajustes', 's', 'factors')} />
           <Item href="/ajustes?s=roles" label="Roles" active={at('/ajustes', 's', 'roles')} />
           <Item href="/ajustes?s=personal" label="Personal" active={at('/ajustes', 's', 'personal')} />
         </Section>

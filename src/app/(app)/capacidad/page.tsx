@@ -5,6 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Fragment, Suspense, useMemo, useState } from 'react';
 import { fmtDate, personLoad, personName, todayIso, useLookups, usePm, type Assignment } from '@/lib/pm/data';
 import { Avatar, Empty, FilterChips, Icon } from '@/components/pm/ui';
+import { Select } from '@/components/pm/Select';
+import { DateField } from '@/components/pm/DateField';
 
 type View = 'all' | 'over' | 'free' | 'historial';
 const SCALE = 150; // la barra va de 0 a 150 %; la línea marca el 100 %
@@ -139,8 +141,8 @@ function PersonDetail({ personId, mine, projName, updA, addA }: {
                 </span>
               </td>
               <td style={{ padding: '4px 8px' }}>
-                <input type="date" className="pm-input" defaultValue={a.end_date || ''} aria-label={`Fin de la asignación en ${projName(a.project_id)}`}
-                  onBlur={(e) => { const v = e.target.value || null; if (v !== a.end_date) void updA(a.id, { end_date: v }); }} />
+                <DateField variant="inline" size="sm" value={a.end_date} placeholder="Sin fin" ariaLabel={`Fin de la asignación en ${projName(a.project_id)}`}
+                  onChange={(v) => { if (v !== a.end_date) void updA(a.id, { end_date: v }); }} />
               </td>
               <td style={{ padding: '4px 8px' }}>
                 <button type="button" className="pm-icon-btn" aria-label={`Terminar asignación en ${projName(a.project_id)}`} title="Terminar asignación"
@@ -154,10 +156,8 @@ function PersonDetail({ personId, mine, projName, updA, addA }: {
       </table>
       <form style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center', flexWrap: 'wrap' }}
         onSubmit={(e) => { e.preventDefault(); if (proj) { addA(personId, proj, Number(pct) || 0); setProj(''); } }}>
-        <select className="pm-input" style={{ width: 280 }} value={proj} onChange={(e) => setProj(e.target.value)} aria-label="Proyecto para asignar">
-          <option value="">Asignar a un proyecto…</option>
-          {data.projects.filter((p) => !mine.some((a) => a.project_id === p.id)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
+        <Select style={{ width: 280 }} value={proj} onChange={setProj} ariaLabel="Proyecto para asignar" placeholder="Asignar a un proyecto…"
+          options={data.projects.filter((p) => !mine.some((a) => a.project_id === p.id)).map((p) => ({ value: p.id, label: p.name }))} />
         <input type="number" min={0} max={200} step={5} className="pm-input" style={{ width: 80 }} value={pct} onChange={(e) => setPct(e.target.value)} aria-label="Dedicación en %" />
         <span>%</span>
         <button type="submit" className="pm-btn" disabled={!proj}>Asignar</button>
