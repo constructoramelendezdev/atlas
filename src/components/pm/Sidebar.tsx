@@ -65,7 +65,7 @@ export default function Sidebar() {
   const q = (k: string) => params.get(k);
   const at = (p: string, key?: string, val?: string | null) => path === p && (key === undefined || (q(key) || null) === (val ?? null));
 
-  const myDashboards = (data?.dashboards || []).filter((d) => !d.is_default && d.scope !== 'project');
+  const myDashboards = (data?.dashboards || []).filter((d) => !d.is_default && d.scope !== 'project' && !d.project_id);
   const general = (data?.dashboards || []).find((d) => d.is_default);
   const currentBoard = path.startsWith('/tablero/') ? path.split('/')[2] : path === '/tablero' ? general?.id : null;
   const widgetsOf = (id: string) => (data?.widgets || []).filter((w) => w.dashboard_id === id).sort((a, b) => a.position - b.position);

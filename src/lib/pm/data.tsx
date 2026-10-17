@@ -28,7 +28,7 @@ export interface Project {
 export interface Module {
   id: string; project_id: string; module_type_id: string; iteration: number; name: string | null;
   state_id: string; lead_id: string | null; start_date: string | null; target_date: string | null;
-  actual_start: string | null; actual_end: string | null; sort_order: number;
+  actual_start: string | null; actual_end: string | null; sort_order: number; duration_factor: number | null;
 }
 export interface WorkItem {
   id: string; project_id: string; module_id: string | null; parent_id: string | null; sequence_id: number;
@@ -38,7 +38,7 @@ export interface WorkItem {
 }
 export interface Deliverable { work_item_id: string; committed_due: string | null; sheets_planned: number | null; sheets_delivered: number | null; sheets_changed: number | null }
 export interface Assignment { id: string; project_id: string; module_id: string | null; person_id: string; allocation_pct: number; start_date: string | null; end_date: string | null; status: string; notes: string | null }
-export interface Dashboard { id: string; name: string; owner_id: string | null; is_shared: boolean; is_default: boolean; sort_order: number; scope: 'workspace' | 'project' }
+export interface Dashboard { id: string; name: string; owner_id: string | null; is_shared: boolean; is_default: boolean; sort_order: number; scope: 'workspace' | 'project'; project_id: string | null }
 export type WidgetType = 'kpi' | 'bar' | 'list' | 'capacity' | 'trend' | 'query';
 export interface Widget { id: string; dashboard_id: string; type: WidgetType; title: string | null; config: Record<string, any>; position: number; width: number; x: number; y: number; w: number; h: number }
 export interface Snapshot { week_start: string; person_id: string; project_id: string; allocation_pct: number }
@@ -140,10 +140,10 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
       q<State>(pm.from('states').select('id,scope,name,group,color,sequence,is_default').eq('workspace_id', wsId).order('sequence')),
       q<Lookup>(pm.from('lookups').select('id,kind,name,sort_order').eq('workspace_id', wsId).order('sort_order')),
       q(pm.from('macroprojects').select('id,name').eq('workspace_id', wsId).order('name')),
-      q<ModuleType>(pm.from('module_types').select('id,name,sort_order,is_repeatable').eq('workspace_id', wsId).order('sort_order')),
+      q<ModuleType>(pm.from('module_types').select('id,name,sort_order,is_repeatable').eq('workspace_id', wsId).is('archived_at', null).order('sort_order')),
       q<Project>(pm.from('projects').select('id,identifier,code,name,description,macroproject_id,project_type_id,segment_id,complexity_level,complexity_note,state_id,priority,lead_id,start_date,target_date,created_at')
         .eq('workspace_id', wsId).is('deleted_at', null).order('name')),
-      q<Module>(pm.from('modules').select('id,project_id,module_type_id,iteration,name,state_id,lead_id,start_date,target_date,actual_start,actual_end,sort_order').is('deleted_at', null)),
+      q<Module>(pm.from('modules').select('id,project_id,module_type_id,iteration,name,state_id,lead_id,start_date,target_date,actual_start,actual_end,sort_order,duration_factor').is('deleted_at', null)),
       q<WorkItem>(pm.from('work_items').select('id,project_id,module_id,parent_id,sequence_id,class,name,description,state_id,priority,start_date,target_date,actual_end,progress,sort_order,created_at')
         .is('deleted_at', null).order('sequence_id').range(0, 9999)),
       q<Deliverable>(pm.from('deliverable_details').select('work_item_id,committed_due,sheets_planned,sheets_delivered,sheets_changed').range(0, 9999)),
@@ -156,7 +156,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
       q(pm.from('template_versions').select('id,template_id').eq('is_current', true)),
       q(pm.from('calendars').select('id,is_default').eq('workspace_id', wsId)),
       q(pm.from('complexity_levels').select('level,name,description').eq('workspace_id', wsId).order('level')),
-      q<Dashboard>(pm.from('dashboards').select('id,name,owner_id,is_shared,is_default,sort_order,scope').eq('workspace_id', wsId).order('sort_order')),
+      q<Dashboard>(pm.from('dashboards').select('id,name,owner_id,is_shared,is_default,sort_order,scope,project_id').eq('workspace_id', wsId).order('sort_order')),
       q<Widget>(pm.from('dashboard_widgets').select('id,dashboard_id,type,title,config,position,width,x,y,w,h').order('position').range(0, 9999)),
       q<Snapshot>(pm.from('capacity_snapshots').select('week_start,person_id,project_id,allocation_pct').eq('workspace_id', wsId)
         .gte('week_start', new Date(Date.now() - 26 * 7 * 864e5).toISOString().slice(0, 10)).range(0, 99999)),

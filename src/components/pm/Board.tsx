@@ -22,18 +22,41 @@ type Box = { x: number; y: number; w: number; h: number };
 type Layout = Map<string, Box>;
 const collide = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 
-// El widget movido toma su celda; los que choca bajan lo justo. Si algo se
-// sale de las 48 filas, el movimiento no es válido (el lienzo no hace scroll).
-function resolve(base: Layout, id: string, box: Box): Layout | null {
+// El widget movido toma su celda; los que quedan debajo se reubican en el
+// espacio libre más cercano a su posición original (incluido el que dejó el
+// widget movido). Si alguno no cabe en las 48 × 48 celdas, el movimiento no es
+// válido: el lienzo es fijo y no hace scroll.
+function resolve(base: Layout, id: string, box: Box, mode: 'move' | 'size' = 'move'): Layout | null {
+  const orig = base.get(id);
   const out: Layout = new Map();
   out.set(id, box);
-  const rest = [...base].filter(([k]) => k !== id).sort((a, b) => a[1].y - b[1].y || a[1].x - b[1].x);
-  const placed: Box[] = [box];
-  for (const [k, b0] of rest) {
-    const b = { ...b0 };
-    while (placed.some((p) => collide(p, b))) b.y++;
-    if (b.y + b.h > N) return null;
-    placed.push(b); out.set(k, b);
+  const displaced: [string, Box][] = [];
+  for (const [k, b] of base) {
+    if (k === id) continue;
+    if (collide(b, box)) displaced.push([k, b]); else out.set(k, b);
+  }
+  displaced.sort((a, b) => a[1].y - b[1].y || a[1].x - b[1].x);
+  const free = (c: Box, skip?: string) => c.x >= 0 && c.y >= 0 && c.x + c.w <= N && c.y + c.h <= N && ![...out].some(([k2, t]) => k2 !== skip && collide(t, c));
+  for (const [k, b] of displaced) {
+    // Al redimensionar, el vecino se recorta por el lado que invade (como un divisor).
+    if (mode === 'size') {
+      const right = { ...b, x: box.x + box.w, w: b.x + b.w - (box.x + box.w) };
+      const below = { ...b, y: box.y + box.h, h: b.y + b.h - (box.y + box.h) };
+      const trimmed = [right, below].find((c) => c.w >= MIN && c.h >= MIN && free(c, k));
+      if (trimmed) { out.set(k, trimmed); continue; }
+    }
+    let best: Box | null = null; let bestD = Infinity;
+    const taken = [...out.values()];
+    for (let y = 0; y + b.h <= N; y++) for (let x = 0; x + b.w <= N; x++) {
+      const d = Math.abs(x - b.x) + Math.abs(y - b.y) * 1.2;
+      if (d >= bestD) continue;
+      const c = { x, y, w: b.w, h: b.h };
+      if (!taken.some((t) => collide(t, c))) { best = c; bestD = d; }
+    }
+    // Al mover sobre un solo widget, este toma el lugar (y tamaño) que dejó el movido.
+    if (!best && mode === 'move' && displaced.length === 1 && orig && free(orig, k)) best = { ...orig };
+    if (!best) return null;
+    out.set(k, best);
   }
   return out;
 }
@@ -98,7 +121,11 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
 
   const widgets = useMemo(() => (data?.widgets || []).filter((w) => w.dashboard_id === dashboard.id), [data, dashboard.id]);
   const myRole = data?.me ? data.members.get(data.me.id)?.role : undefined;
-  const canEdit = myRole === 'admin' || (dashboard.scope !== 'project' && !!data?.me && dashboard.owner_id === data.me.id);
+  const project = projectId ? data?.projects.find((p) => p.id === projectId) : undefined;
+  const isLead = !!data?.me && !!project && project.lead_id === data.me.id;
+  const isTemplate = dashboard.scope === 'project';
+  const canEdit = myRole === 'admin' || (!isTemplate && !!data?.me && (dashboard.owner_id === data.me.id || (!!dashboard.project_id && isLead)));
+  const canFork = !!projectId && isTemplate && (myRole === 'admin' || isLead || myRole === 'member');
 
   /* ---------------- persistencia ---------------- */
   const saveLayout = useCallback((next: Layout) => {
@@ -198,7 +225,7 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
         box = { ...o, w: Math.max(MIN, Math.min(N - o.x, o.w + Math.round(dx / (cw + GAP)))), h: Math.max(MIN, Math.min(N - o.y, o.h + Math.round(dy / (rh + GAP)))) };
         ghost = { ...r0, width: Math.max(MIN * cw, r0.width + dx), height: Math.max(MIN * rh, r0.height + dy) };
       }
-      const next = resolve(base, w.id, box) || swapInto(base, w.id, box);
+      const next = resolve(base, w.id, box, mode) || swapInto(base, w.id, box);
       if (next) last = next;
       setDrag({ id: w.id, layout: last, ghost, bad: next ? null : box });
     };
@@ -216,7 +243,22 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
 
   if (!data) return null;
   const selected = widgets.find((w) => w.id === sel) || null;
-  const boards = data.dashboards.filter((b) => b.scope !== 'project');
+  const boards = data.dashboards.filter((b) => b.scope !== 'project' && !b.project_id);
+  // Copia la plantilla común como tablero propio del proyecto y entra a editarlo.
+  const fork = async () => {
+    if (!sb || !data.me || !projectId) { toast('Tu cuenta no está enlazada a una persona.'); return; }
+    const pm = sb.schema('pm');
+    const id = crypto.randomUUID();
+    const { error } = await pm.from('dashboards').insert({ id, workspace_id: data.wsId, owner_id: data.me.id, name: `Inicio · ${project?.name ?? 'proyecto'}`, is_shared: true, project_id: projectId });
+    if (error) { toast(`No se pudo crear el tablero del proyecto: ${error.message}`); return; }
+    const rows = widgets.map((w) => ({ dashboard_id: id, type: w.type, title: w.title, config: w.config, position: w.position, width: w.width, x: w.x, y: w.y, w: w.w, h: w.h }));
+    if (rows.length) await pm.from('dashboard_widgets').insert(rows);
+    await reload();
+    toast('Este proyecto ahora tiene su propio tablero de inicio.');
+  };
+  const unfork = () =>
+    mutate((d) => { d.dashboards = d.dashboards.filter((x) => x.id !== dashboard.id); },
+      (pm) => pm.from('dashboards').delete().eq('id', dashboard.id), 'No se pudo restablecer').then((ok) => { if (ok) toast('El proyecto volvió a usar el tablero común.'); });
   const rename = (name: string) =>
     mutate((d) => { const x = d.dashboards.find((y) => y.id === dashboard.id); if (x) x.name = name; },
       (pm) => pm.from('dashboards').update({ name }).eq('id', dashboard.id), 'No se pudo renombrar');
@@ -238,9 +280,11 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
           <button type="button" className="pm-btn" onClick={doUndo} title="Ctrl+Z">Deshacer</button>
         </>
       )}
+      {canFork && !editing && <button type="button" className="pm-btn primary" onClick={() => void fork()}>Personalizar para este proyecto</button>}
+      {!!dashboard.project_id && canEdit && !editing && <button type="button" className="pm-btn" onClick={() => void unfork()}>Volver al tablero común</button>}
       {canEdit && (
         <button type="button" className={`pm-btn ${editing ? 'primary' : ''}`} aria-pressed={editing} onClick={() => { setEditing((e) => !e); setSel(null); }}>
-          {editing ? 'Listo' : 'Personalizar'}
+          {editing ? 'Listo' : isTemplate && projectId ? 'Editar el tablero común' : 'Personalizar'}
         </button>
       )}
     </div>
@@ -263,7 +307,7 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
       ) : (
         <div className="pm-board-sub">
           <span style={{ color: 'var(--ink-3)', fontSize: 12 }}>
-            Tablero «{dashboard.name}»: el mismo para todos los proyectos, filtrado a este.
+            {isTemplate ? 'Tablero común de inicio (igual en todos los proyectos, filtrado a este).' : `Tablero propio de este proyecto${dashboard.owner_id ? ` · armado por ${data.people.find((p) => p.id === dashboard.owner_id)?.full_name ?? '—'}` : ''}.`}
           </span>
           {tools}
         </div>

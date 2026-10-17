@@ -331,7 +331,9 @@ function Editor({ d, draft, setDraft, onClose, onSaved }: { d: PmData; draft: Dr
         <b>Duración</b> en días hábiles ideales. <b>Predecesoras</b> como en Project: número de fila con tipo y desfase, p. ej. <span className="mono">3</span>, <span className="mono">5SS+2</span>, <span className="mono">7FF-1</span> (FS por defecto). Sin predecesoras, la tarea empieza en el día indicado en «Inicio». Los capítulos abarcan a sus tareas. Tab/Shift+Tab sangra la fila seleccionada.
       </div>
       <div className="pm-tpl-table" onKeyDown={(e) => {
-        if (e.key === 'Tab' && (e.target as HTMLElement).dataset.title !== undefined) { e.preventDefault(); indent(sel, e.shiftKey ? -1 : 1); }
+        const t = e.target as HTMLElement;
+        if (e.key === 'Tab' && t.dataset.title !== undefined) { e.preventDefault(); indent(sel, e.shiftKey ? -1 : 1); }
+        if (e.altKey && e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); indent(sel, e.key === 'ArrowRight' ? 1 : -1); }
       }}>
         <table>
           <thead>
@@ -354,7 +356,7 @@ function Editor({ d, draft, setDraft, onClose, onSaved }: { d: PmData; draft: Dr
                       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); insertAt(subtreeEnd(i), blankRow(r.depth)); } }} />
                   </td>
                   <td>
-                    {parentRow ? <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>Capítulo</span> : (
+                    {parentRow ? <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{r.depth === 0 ? 'Capítulo' : 'Tarea con subtareas'}</span> : (
                       <select className="pm-select" value={r.cls === 'epic' ? 'task' : r.cls} disabled={!isAdmin} onChange={(e) => upd(i, { cls: e.target.value as Cls, ...(e.target.value === 'milestone' ? { dur: 0 } : {}) })}>
                         {(['task', 'milestone', 'deliverable'] as Cls[]).map((c) => <option key={c} value={c}>{r.depth >= 2 && c === 'task' ? 'Subtarea' : CLS_LABEL[c]}</option>)}
                       </select>
