@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import {
   DONE, fmtDate, personLoad, personName, projectStats, todayIso, useLookups, usePm,
   type Project, type ProjectStats, type StateGroup,
@@ -19,15 +19,23 @@ function viewOf(g: StateGroup): View {
   return 'active';
 }
 
-export default function Portfolio() {
+export default function PortfolioPage() {
+  return <Suspense><Portfolio /></Suspense>;
+}
+
+function Portfolio() {
   const { data } = usePm();
   const L = useLookups();
   const router = useRouter();
-  const [view, setView] = useState<View>('active');
+  const params = useSearchParams();
+  const vista = params.get('vista') as View | null;
+  const view: View = vista && ['paused', 'done', 'all'].includes(vista) ? vista : 'active';
+  const setView = (v: View) => router.push(v === 'active' ? '/proyectos' : `/proyectos?vista=${v}`);
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 }>({ key: 'name', dir: 1 });
   const [widths, setWidths] = useState(WIDTHS);
   const [creating, setCreating] = useState(false);
+  useEffect(() => { if (params.get('nuevo') === '1') setCreating(true); }, [params]);
 
   const mtOrder = useMemo(() => new Map((data?.moduleTypes || []).map((m) => [m.id, m.sort_order])), [data]);
   const rows = useMemo(() => {
@@ -204,7 +212,7 @@ export default function Portfolio() {
           </div>
         )}
       </div>
-      {creating && <NewProject onClose={() => setCreating(false)} onCreated={(id) => router.push(`/proyectos/${id}`)} />}
+      {creating && <NewProject onClose={() => { setCreating(false); if (params.get('nuevo')) router.replace('/proyectos'); }} onCreated={(id) => router.push(`/proyectos/${id}`)} />}
     </>
   );
 }

@@ -38,6 +38,10 @@ export interface WorkItem {
 }
 export interface Deliverable { work_item_id: string; committed_due: string | null; sheets_planned: number | null; sheets_delivered: number | null; sheets_changed: number | null }
 export interface Assignment { id: string; project_id: string; module_id: string | null; person_id: string; allocation_pct: number; start_date: string | null; end_date: string | null; status: string; notes: string | null }
+export interface Dashboard { id: string; name: string; owner_id: string | null; is_shared: boolean; is_default: boolean; sort_order: number }
+export type WidgetType = 'kpi' | 'bar' | 'list' | 'capacity' | 'trend';
+export interface Widget { id: string; dashboard_id: string; type: WidgetType; title: string | null; config: Record<string, any>; position: number; width: number }
+export interface Snapshot { week_start: string; person_id: string; project_id: string; allocation_pct: number }
 export interface Template { id: string; name: string; module_type_id: string; version_id: string | null }
 
 export interface PmData {
@@ -59,6 +63,9 @@ export interface PmData {
   templates: Template[];
   holidays: Set<string>;
   complexity: { level: number; name: string; description: string | null }[];
+  dashboards: Dashboard[];
+  widgets: Widget[];
+  snapshots: Snapshot[];
   me: Person | null;
 }
 
@@ -124,7 +131,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
   const wsId = ws.id as string;
   const { data: auth } = await sb.auth.getUser();
 
-  const [teams, states, lookups, macros, mtypes, projects, modules, items, delivs, assignees, people, roles, members, asg, tpls, versions, cals, cx] =
+  const [teams, states, lookups, macros, mtypes, projects, modules, items, delivs, assignees, people, roles, members, asg, tpls, versions, cals, cx, dashes, widgets, snaps] =
     await Promise.all([
       q(pm.from('teams').select('id').eq('workspace_id', wsId).limit(1)),
       q<State>(pm.from('states').select('id,scope,name,group,color,sequence,is_default').eq('workspace_id', wsId).order('sequence')),
@@ -146,6 +153,10 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
       q(pm.from('template_versions').select('id,template_id').eq('is_current', true)),
       q(pm.from('calendars').select('id,is_default').eq('workspace_id', wsId)),
       q(pm.from('complexity_levels').select('level,name,description').eq('workspace_id', wsId).order('level')),
+      q<Dashboard>(pm.from('dashboards').select('id,name,owner_id,is_shared,is_default,sort_order').eq('workspace_id', wsId).order('sort_order')),
+      q<Widget>(pm.from('dashboard_widgets').select('id,dashboard_id,type,title,config,position,width').order('position').range(0, 9999)),
+      q<Snapshot>(pm.from('capacity_snapshots').select('week_start,person_id,project_id,allocation_pct').eq('workspace_id', wsId)
+        .gte('week_start', new Date(Date.now() - 26 * 7 * 864e5).toISOString().slice(0, 10)).range(0, 99999)),
     ]);
 
   const cal = cals.find((c) => c.is_default) || cals[0];
@@ -172,6 +183,9 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
     templates: tpls.map((t) => ({ ...t, version_id: versions.find((v) => v.template_id === t.id)?.id ?? null })),
     holidays: new Set(hol.map((h) => h.day as string)),
     complexity: cx,
+    dashboards: dashes.sort((a, b) => Number(b.is_default) - Number(a.is_default) || Number(a.sort_order) - Number(b.sort_order) || a.name.localeCompare(b.name)),
+    widgets: widgets.map((w) => ({ ...w, position: Number(w.position), width: Number(w.width) })),
+    snapshots: snaps.map((x) => ({ ...x, allocation_pct: Number(x.allocation_pct) || 0 })),
     me: people.find((p) => p.auth_id && p.auth_id === auth.user?.id) || null,
   };
 }
@@ -232,7 +246,7 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     setData((d) => {
       if (!d) return d;
       const next = { ...d, projects: [...d.projects], modules: [...d.modules], items: [...d.items], assignments: [...d.assignments],
-        people: [...d.people], deliverables: new Map(d.deliverables), assignees: new Map(d.assignees) };
+        people: [...d.people], dashboards: [...d.dashboards], widgets: [...d.widgets], deliverables: new Map(d.deliverables), assignees: new Map(d.assignees) };
       local(next);
       return next;
     });
@@ -290,7 +304,7 @@ export const DONE: StateGroup[] = ['completed', 'cancelled'];
 export function itemTitle(w: WorkItem, moduleLabel?: string) {
   const generic = !w.name || (moduleLabel && w.name.trim().toLowerCase() === moduleLabel.trim().toLowerCase());
   if (generic && w.description) {
-    const first = w.description.split(/ — | · |\. /)[0].trim();
+    const first = w.description.split(/ — | · |\.\s(?=[A-ZÁÉÍÓÚÑ])/)[0].trim();
     return first.length > 110 ? first.slice(0, 107) + '…' : first;
   }
   return w.name;

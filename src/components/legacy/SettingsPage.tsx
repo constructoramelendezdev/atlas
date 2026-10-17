@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '@/state/store';
 import { ACCENT, ACCESS_ES, ACCESS_PILL, tripleForHex, type Access } from '@/lib/design/tokens';
 import { newActionBtn } from '@/components/ui';
@@ -23,7 +23,9 @@ function flatten(nodes: ParsedNode[], path = '', depth = 0): { key: string; node
   });
 }
 
-export default function Settings() {
+export type SettingsSection = 'general' | 'phases' | 'roles' | 'personal';
+
+export default function Settings({ section: controlled }: { section?: SettingsSection } = {}) {
   const {
     store,
     isAdmin,
@@ -58,7 +60,8 @@ export default function Settings() {
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [newRole, setNewRole] = useState('');
-  const [section, setSection] = useState<'general' | 'phases' | 'roles' | 'personal'>('general');
+  const [section, setSection] = useState<SettingsSection>(controlled || 'general');
+  useEffect(() => { if (controlled) setSection(controlled); }, [controlled]);
   const SECTIONS: { k: typeof section; label: string }[] = [
     { k: 'general', label: 'General' },
     { k: 'phases', label: 'Fases y plantillas' },
@@ -74,7 +77,7 @@ export default function Settings() {
 
   return (
     <div style={{ padding: '22px 24px 48px', maxWidth: 1100 }}>
-      <div style={{ display: 'flex', gap: 4, background: '#fff', border: '1px solid #E7E5E0', borderRadius: 11, padding: 4, marginBottom: 18, width: 'fit-content' }}>
+      <div style={{ display: controlled ? 'none' : 'flex', gap: 4, background: '#fff', border: '1px solid #E7E5E0', borderRadius: 11, padding: 4, marginBottom: 18, width: 'fit-content' }}>
         {SECTIONS.map((t) => {
           const on = section === t.k;
           return (

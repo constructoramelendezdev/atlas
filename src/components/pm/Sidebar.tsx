@@ -2,17 +2,30 @@
 
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
-import { DONE, personName, useLookups, usePm } from '@/lib/pm/data';
-import { Avatar, Icon, StateIcon } from './ui';
+import { useEffect, useState } from 'react';
+import { personName, useLookups, usePm } from '@/lib/pm/data';
+import { Avatar, Icon } from './ui';
 
-// Sidebar de tres niveles: sección → proyecto → etapa. Se colapsa a un riel de
-// íconos; el estado (colapsado y ramas abiertas) se recuerda en el navegador.
-const KEY = 'atlas.sidebar';
+// Sidebar por funciones, en tres niveles:
+//   sección (Tableros, Proyectos, Capacidad, Ajustes)
+//     → función o vista (Tablero general, Activos, Historial, Roles…)
+//       → detalle (widgets de cada tablero)
+// Se colapsa a un riel de íconos; el estado se recuerda en el navegador.
+const KEY = 'atlas.sidebar.v2';
+type SectionId = 'boards' | 'projects' | 'capacity' | 'settings';
+
 function readPrefs(): { collapsed: boolean; open: string[] } {
-  try { return { collapsed: false, open: ['projects'], ...JSON.parse(localStorage.getItem(KEY) || '{}') }; }
-  catch { return { collapsed: false, open: ['projects'] }; }
+  try { return { collapsed: false, open: ['boards', 'projects'], ...JSON.parse(localStorage.getItem(KEY) || '{}') }; }
+  catch { return { collapsed: false, open: ['boards', 'projects'] }; }
 }
+
+const ICONS: Record<SectionId | 'home', React.ReactNode> = {
+  home: <Icon size={15}><rect x="2.5" y="2.5" width="4.5" height="5.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="3.5" rx="1" /><rect x="2.5" y="10" width="4.5" height="3.5" rx="1" /><rect x="9" y="8" width="4.5" height="5.5" rx="1" /></Icon>,
+  boards: <Icon size={15}><rect x="2.5" y="2.5" width="4.5" height="5.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="3.5" rx="1" /><rect x="2.5" y="10" width="4.5" height="3.5" rx="1" /><rect x="9" y="8" width="4.5" height="5.5" rx="1" /></Icon>,
+  projects: <Icon size={15}><rect x="2.5" y="2.5" width="11" height="11" rx="2" /><path d="M2.5 6.5h11M6.5 6.5v7" /></Icon>,
+  capacity: <Icon size={15} d="M2 13h12M4.5 13V8.5M8 13V4M11.5 13V6.5" />,
+  settings: <Icon size={15}><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" /></Icon>,
+};
 
 function Twisty({ open, onClick, label }: { open: boolean; onClick: () => void; label: string }) {
   return (
@@ -29,15 +42,15 @@ export default function Sidebar() {
   const path = usePathname();
   const params = useSearchParams();
   const [collapsed, setCollapsed] = useState(false);
-  const [open, setOpen] = useState<Set<string>>(new Set(['projects']));
-  const [filter, setFilter] = useState('');
-  const [showAll, setShowAll] = useState(false);
+  const [open, setOpen] = useState<Set<string>>(new Set(['boards', 'projects']));
 
+  useEffect(() => { const p = readPrefs(); setCollapsed(p.collapsed); setOpen(new Set(p.open)); }, []);
+  // La sección de la pantalla actual siempre aparece desplegada.
   useEffect(() => {
-    const p = readPrefs();
-    setCollapsed(p.collapsed);
-    setOpen(new Set(p.open));
-  }, []);
+    const sec: SectionId | null = path.startsWith('/tablero') ? 'boards' : path.startsWith('/proyectos') ? 'projects'
+      : path.startsWith('/capacidad') ? 'capacity' : path.startsWith('/ajustes') ? 'settings' : null;
+    if (sec) setOpen((o) => (o.has(sec) ? o : new Set([...o, sec])));
+  }, [path]);
   const save = (c: boolean, o: Set<string>) => {
     try { localStorage.setItem(KEY, JSON.stringify({ collapsed: c, open: [...o] })); } catch { /* sin almacenamiento */ }
   };
@@ -47,33 +60,53 @@ export default function Sidebar() {
     save(collapsed, n);
     return n;
   });
-  const toggleCollapsed = () => { setCollapsed((c) => { save(!c, open); return !c; }); };
+  const toggleCollapsed = () => setCollapsed((c) => { save(!c, open); return !c; });
 
-  // El proyecto abierto en pantalla siempre aparece desplegado.
-  const currentProject = path.startsWith('/proyectos/') ? path.split('/')[2] : null;
-  const currentModule = params.get('etapa');
+  const q = (k: string) => params.get(k);
+  const at = (p: string, key?: string, val?: string | null) => path === p && (key === undefined || (q(key) || null) === (val ?? null));
 
-  const projects = useMemo(() => {
-    if (!data) return [];
-    const f = filter.trim().toLowerCase();
-    return data.projects
-      .filter((p) => (showAll || f ? true : !DONE.includes(L.groupOf(p.state_id)) && L.groupOf(p.state_id) !== 'paused') || p.id === currentProject)
-      .filter((p) => !f || p.name.toLowerCase().includes(f) || p.identifier.toLowerCase().includes(f))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [data, L, filter, showAll, currentProject]);
+  const myDashboards = (data?.dashboards || []).filter((d) => !d.is_default);
+  const general = (data?.dashboards || []).find((d) => d.is_default);
+  const currentBoard = path.startsWith('/tablero/') ? path.split('/')[2] : path === '/tablero' ? general?.id : null;
+  const widgetsOf = (id: string) => (data?.widgets || []).filter((w) => w.dashboard_id === id).sort((a, b) => a.position - b.position);
 
-  const modulesOf = (pid: string) =>
-    (data?.modules || [])
-      .filter((m) => m.project_id === pid)
-      .sort((a, b) => (L.mtype.get(a.module_type_id)?.sort_order ?? 0) - (L.mtype.get(b.module_type_id)?.sort_order ?? 0) || a.iteration - b.iteration);
+  const Section = ({ id, label, href, children, active }: { id: SectionId; label: string; href: string; children: React.ReactNode; active: boolean }) => {
+    const isOpen = open.has(id) && !collapsed;
+    return (
+      <div>
+        <Link href={href} className={`pm-nav ${active && (collapsed || !isOpen) ? 'is-active' : ''}`} title={label}>
+          {!collapsed && <Twisty open={isOpen} onClick={() => toggle(id)} label={`${isOpen ? 'Ocultar' : 'Mostrar'} ${label}`} />}
+          {ICONS[id]}
+          <span className="pm-nav-text" style={{ fontWeight: 500 }}>{label}</span>
+        </Link>
+        {isOpen && <div className="pm-tree" role="group" aria-label={label}>{children}</div>}
+      </div>
+    );
+  };
+  const Item = ({ href, label, active, count, level = 2, icon }: { href: string; label: string; active: boolean; count?: number | string; level?: 2 | 3; icon?: React.ReactNode }) => (
+    <Link href={href} className={`pm-nav l${level} ${active ? 'is-active' : ''}`} title={label}>
+      {icon ?? <span style={{ width: 16 }} />}
+      <span className="pm-nav-text">{label}</span>
+      {count !== undefined && <span className="count">{count}</span>}
+    </Link>
+  );
 
-  const projectsOpen = open.has('projects');
+  const counts = (() => {
+    if (!data) return { active: '', paused: '', done: '' };
+    const g = data.projects.map((p) => L.groupOf(p.state_id));
+    return {
+      active: g.filter((x) => !['paused', 'completed', 'cancelled'].includes(x)).length,
+      paused: g.filter((x) => x === 'paused').length,
+      done: g.filter((x) => x === 'completed' || x === 'cancelled').length,
+    };
+  })();
   const me = data?.me;
+  const boardIcon = <span aria-hidden="true" style={{ width: 16, display: 'inline-flex', justifyContent: 'center', color: 'var(--ink-3)' }}>▦</span>;
 
   return (
     <aside className={`pm-side ${collapsed ? 'is-collapsed' : ''}`} aria-label="Navegación principal">
       <div className="pm-side-top">
-        <Link href="/proyectos" className="pm-side-logo" aria-label="Constructora Meléndez · inicio">
+        <Link href="/tablero" className="pm-side-logo" aria-label="Constructora Meléndez · tablero general">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img className="mark" src="/assets/melendez-mark-red.png" alt="" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -85,75 +118,63 @@ export default function Sidebar() {
           </button>
         )}
       </div>
-      {collapsed && (
-        <div style={{ padding: '0 8px 6px' }}>
-          <button type="button" className="pm-nav" aria-label="Expandir menú" title="Expandir menú" onClick={toggleCollapsed}>
-            <Icon size={16}><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M6 3v10" /></Icon>
-          </button>
-        </div>
-      )}
 
       <nav className="pm-side-scroll">
-        {!collapsed && (
-          <label className="pm-side-search">
-            <Icon size={13}><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14" /></Icon>
-            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Buscar proyecto…" aria-label="Buscar proyecto" />
-          </label>
+        {collapsed && (
+          <button type="button" className="pm-nav" aria-label="Expandir menú" title="Expandir menú" onClick={toggleCollapsed} style={{ marginBottom: 6 }}>
+            <Icon size={16}><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M6 3v10" /></Icon>
+          </button>
         )}
 
-        {/* Nivel 1 */}
+        <Link href="/tablero" className={`pm-nav ${path === '/tablero' ? 'is-active' : ''}`} title="Tablero general" style={{ marginBottom: 6 }}>
+          {!collapsed && <span style={{ width: 16 }} />}
+          {ICONS.home}
+          <span className="pm-nav-text" style={{ fontWeight: 600 }}>Tablero general</span>
+        </Link>
+
         <div className="pm-side-label">Espacio de trabajo</div>
-        <div style={{ display: 'flex', alignItems: 'center' }}>
-          <Link href="/proyectos" className={`pm-nav ${path === '/proyectos' ? 'is-active' : ''}`} title="Proyectos">
-            {!collapsed && <Twisty open={projectsOpen} onClick={() => toggle('projects')} label="Mostrar proyectos" />}
-            <Icon size={15}><rect x="2.5" y="2.5" width="11" height="11" rx="2" /><path d="M2.5 6.5h11M6.5 6.5v7" /></Icon>
-            <span className="pm-nav-text">Proyectos</span>
-            <span className="count">{data?.projects.length ?? ''}</span>
-          </Link>
-        </div>
 
-        {/* Nivel 2: proyectos · Nivel 3: etapas */}
-        {projectsOpen && !collapsed && (
-          <div className="pm-tree" role="group" aria-label="Proyectos">
-            {projects.map((p) => {
-              const isOpen = open.has(p.id) || p.id === currentProject;
-              const mods = isOpen ? modulesOf(p.id) : [];
-              return (
-                <div key={p.id}>
-                  <Link href={`/proyectos/${p.id}`} className={`pm-nav l2 ${p.id === currentProject && !currentModule ? 'is-active' : ''}`} title={p.name}>
-                    <Twisty open={isOpen} onClick={() => toggle(p.id)} label={`Etapas de ${p.name}`} />
-                    <span className="pm-nav-text">{p.name}</span>
-                    <span className="count">{p.identifier}</span>
-                  </Link>
-                  {isOpen && mods.map((m) => (
-                    <Link key={m.id} href={`/proyectos/${p.id}?etapa=${m.id}`} className={`pm-nav l3 ${currentModule === m.id ? 'is-active' : ''}`} title={L.moduleName(m)}>
-                      <StateIcon group={L.groupOf(m.state_id)} size={12} />
-                      <span className="pm-nav-text">{L.moduleName(m)}</span>
-                    </Link>
-                  ))}
-                  {isOpen && !mods.length && <div className="pm-nav l3" style={{ color: 'var(--ink-3)', cursor: 'default' }}><span className="pm-nav-text">Sin etapas</span></div>}
-                </div>
-              );
-            })}
-            {!filter && (
-              <button type="button" className="pm-nav l2" style={{ color: 'var(--ink-3)' }} onClick={() => setShowAll((s) => !s)}>
-                <span style={{ width: 16 }} />
-                <span className="pm-nav-text">{showAll ? 'Solo activos' : 'Ver pausados y terminados'}</span>
-              </button>
-            )}
-          </div>
-        )}
+        <Section id="boards" label="Tableros" href="/tablero" active={path.startsWith('/tablero')}>
+          {general && (
+            <>
+              <Item href="/tablero" label={general.name} active={path === '/tablero' && !q('w')} icon={boardIcon} />
+              {currentBoard === general.id && widgetsOf(general.id).map((w) => (
+                <Item key={w.id} level={3} href={`/tablero?w=${w.id}`} label={w.title || 'Widget'} active={q('w') === w.id} />
+              ))}
+            </>
+          )}
+          {myDashboards.map((d) => (
+            <div key={d.id}>
+              <Item href={`/tablero/${d.id}`} label={d.name} active={currentBoard === d.id && !q('w')} icon={boardIcon} />
+              {currentBoard === d.id && widgetsOf(d.id).map((w) => (
+                <Item key={w.id} level={3} href={`/tablero/${d.id}?w=${w.id}`} label={w.title || 'Widget'} active={q('w') === w.id} />
+              ))}
+            </div>
+          ))}
+          <Item href="/tablero?nuevo=1" label="Nuevo tablero" active={false} icon={<span aria-hidden="true" style={{ width: 16, textAlign: 'center', color: 'var(--ink-3)' }}>+</span>} />
+        </Section>
 
-        <Link href="/capacidad" className={`pm-nav ${path.startsWith('/capacidad') ? 'is-active' : ''}`} title="Capacidad" style={{ marginTop: 2 }}>
-          {!collapsed && <span style={{ width: 16 }} />}
-          <Icon size={15} d="M2 13h12M4.5 13V8.5M8 13V4M11.5 13V6.5" />
-          <span className="pm-nav-text">Capacidad</span>
-        </Link>
-        <Link href="/ajustes" className={`pm-nav ${path.startsWith('/ajustes') ? 'is-active' : ''}`} title="Ajustes">
-          {!collapsed && <span style={{ width: 16 }} />}
-          <Icon size={15}><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" /></Icon>
-          <span className="pm-nav-text">Ajustes</span>
-        </Link>
+        <Section id="projects" label="Proyectos" href="/proyectos" active={path.startsWith('/proyectos')}>
+          <Item href="/proyectos" label="Activos" count={counts.active} active={at('/proyectos', 'vista', null) || at('/proyectos', 'vista', 'active')} />
+          <Item href="/proyectos?vista=paused" label="En pausa" count={counts.paused} active={at('/proyectos', 'vista', 'paused')} />
+          <Item href="/proyectos?vista=done" label="Terminados" count={counts.done} active={at('/proyectos', 'vista', 'done')} />
+          <Item href="/proyectos?vista=all" label="Todos" count={data?.projects.length ?? ''} active={at('/proyectos', 'vista', 'all')} />
+          <Item href="/proyectos?nuevo=1" label="Nuevo proyecto" active={false} icon={<span aria-hidden="true" style={{ width: 16, textAlign: 'center', color: 'var(--ink-3)' }}>+</span>} />
+        </Section>
+
+        <Section id="capacity" label="Capacidad" href="/capacidad" active={path.startsWith('/capacidad')}>
+          <Item href="/capacidad" label="Equipo" active={at('/capacidad', 'vista', null)} />
+          <Item href="/capacidad?vista=over" label="Sobre su capacidad" active={at('/capacidad', 'vista', 'over')} />
+          <Item href="/capacidad?vista=free" label="Sin asignación" active={at('/capacidad', 'vista', 'free')} />
+          <Item href="/capacidad?vista=historial" label="Historial semanal" active={at('/capacidad', 'vista', 'historial')} />
+        </Section>
+
+        <Section id="settings" label="Ajustes" href="/ajustes" active={path.startsWith('/ajustes')}>
+          <Item href="/ajustes" label="General" active={at('/ajustes', 's', null) || at('/ajustes', 's', 'general')} />
+          <Item href="/ajustes?s=phases" label="Etapas y plantillas" active={at('/ajustes', 's', 'phases')} />
+          <Item href="/ajustes?s=roles" label="Roles" active={at('/ajustes', 's', 'roles')} />
+          <Item href="/ajustes?s=personal" label="Personal" active={at('/ajustes', 's', 'personal')} />
+        </Section>
       </nav>
 
       <div className="pm-side-foot">

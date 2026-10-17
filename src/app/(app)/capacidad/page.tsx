@@ -1,19 +1,27 @@
 'use client';
 
 import Link from 'next/link';
-import { Fragment, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Fragment, Suspense, useMemo, useState } from 'react';
 import { fmtDate, personLoad, personName, todayIso, useLookups, usePm, type Assignment } from '@/lib/pm/data';
 import { Avatar, Empty, FilterChips, Icon } from '@/components/pm/ui';
 
-type View = 'all' | 'over' | 'free';
+type View = 'all' | 'over' | 'free' | 'historial';
 const SCALE = 150; // la barra va de 0 a 150 %; la línea marca el 100 %
 const SHADES = ['#1A1A19', '#4B4A46', '#77766F', '#A2A19B', '#C9C8C2'];
 
-export default function Capacity() {
+export default function CapacityPage() {
+  return <Suspense><Capacity /></Suspense>;
+}
+
+function Capacity() {
   const pmc = usePm();
   const { data, mutate } = pmc;
   const L = useLookups();
-  const [view, setView] = useState<View>('all');
+  const router = useRouter();
+  const vista = useSearchParams().get('vista');
+  const view: View = (['over', 'free', 'historial'] as View[]).includes(vista as View) ? (vista as View) : 'all';
+  const setView = (v: View) => router.push(v === 'all' ? '/capacidad' : `/capacidad?vista=${v}`);
   const [open, setOpen] = useState<string | null>(null);
   const today = todayIso();
 
@@ -28,8 +36,8 @@ export default function Capacity() {
   }, [data, today]);
 
   if (!data) return null;
-  const counts = { all: rows.length, over: rows.filter((r) => r.load > r.cap).length, free: rows.filter((r) => r.load === 0).length };
-  const visible = rows.filter((r) => view === 'all' || (view === 'over' ? r.load > r.cap : r.load === 0));
+  const counts = { all: rows.length, over: rows.filter((r) => r.load > r.cap).length, free: rows.filter((r) => r.load === 0).length, historial: new Set(data.snapshots.map((x) => x.week_start)).size };
+  const visible = rows.filter((r) => view === 'all' || view === 'historial' || (view === 'over' ? r.load > r.cap : r.load === 0));
   const projName = (id: string) => data.projects.find((p) => p.id === id)?.name || 'Proyecto eliminado';
   const avg = rows.length ? Math.round(rows.reduce((a, r) => a + r.load, 0) / rows.length) : 0;
 
@@ -50,6 +58,7 @@ export default function Capacity() {
           { key: 'all', label: 'Todo el equipo', count: counts.all },
           { key: 'over', label: 'Sobre su capacidad', count: counts.over, dot: 'var(--red)' },
           { key: 'free', label: 'Sin asignación', count: counts.free, dot: 'var(--ink-3)' },
+          { key: 'historial', label: 'Historial semanal', count: counts.historial },
         ]} />
         <span style={{ marginLeft: 'auto', color: 'var(--ink-3)', fontSize: 12.5 }}>Promedio del equipo {avg} % · escala 0–{SCALE} %</span>
       </header>
@@ -57,7 +66,7 @@ export default function Capacity() {
         <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--line)', background: '#FAFAF8', color: 'var(--ink-2)', fontSize: 12.5 }}>
           La dedicación es la que declara cada persona por proyecto. Más adelante se comparará con la carga estándar: la duración ideal de cada tarea por los factores de complejidad y segmento del proyecto.
         </div>
-        {!visible.length ? <Empty title="Nadie en este filtro" /> : (
+        {view === 'historial' ? <History /> : !visible.length ? <Empty title="Nadie en este filtro" /> : (
           <div role="table" aria-label="Capacidad por persona" style={{ minWidth: 820 }}>
             <div role="row" style={{ display: 'grid', gridTemplateColumns: '260px minmax(300px,1fr) 70px 280px', gap: 16, alignItems: 'center', height: 32, padding: '0 20px', fontSize: 11.5, color: 'var(--ink-3)', borderBottom: '1px solid var(--grid-line)' }}>
               <span role="columnheader">Persona</span><span role="columnheader">Dedicación por proyecto</span><span role="columnheader" style={{ textAlign: 'right' }}>Total</span><span role="columnheader">Mayor dedicación</span>
@@ -154,6 +163,40 @@ function PersonDetail({ personId, mine, projName, updA, addA }: {
         <button type="submit" className="pm-btn" disabled={!proj}>Asignar</button>
         <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Desde hoy, {fmtDate(todayIso())}</span>
       </form>
+    </div>
+  );
+}
+
+// Historial: foto semanal (cada lunes) de la dedicación por persona.
+function History() {
+  const { data } = usePm();
+  if (!data) return null;
+  const weeks = [...new Set(data.snapshots.map((x) => x.week_start))].sort().slice(-12);
+  if (!weeks.length) return <Empty title="Aún no hay fotos semanales">La primera se toma el próximo lunes.</Empty>;
+  const sum = (pid: string, wk: string) => data.snapshots.filter((x) => x.person_id === pid && x.week_start === wk).reduce((a, x) => a + x.allocation_pct, 0);
+  return (
+    <div style={{ overflowX: 'auto', padding: '14px 20px' }}>
+      <table className="pm-table" style={{ minWidth: 300 + weeks.length * 90 }}>
+        <thead>
+          <tr>
+            <th className="sticky" style={{ width: 260 }}><div className="pm-th">Persona</div></th>
+            {weeks.map((w) => <th key={w} style={{ width: 90 }}><div className="pm-th" style={{ justifyContent: 'flex-end' }}>sem. {fmtDate(w)}</div></th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {data.people.map((p) => (
+            <tr key={p.id}>
+              <td className="sticky"><div className="cell"><Avatar name={personName(p)} id={p.id} color={p.color} size={20} /><span className="truncate">{personName(p)}</span></div></td>
+              {weeks.map((w) => {
+                const v = Math.round(sum(p.id, w));
+                const over = v > (p.capacity_pct ?? 100);
+                return <td key={w}><div className="cell mono" style={{ justifyContent: 'flex-end', color: over ? 'var(--red)' : v ? 'var(--ink)' : 'var(--ink-3)', fontWeight: over ? 600 : 400 }}>{v} %</div></td>;
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 10 }}>La foto se toma automáticamente cada lunes con la dedicación vigente esa semana.</div>
     </div>
   );
 }
