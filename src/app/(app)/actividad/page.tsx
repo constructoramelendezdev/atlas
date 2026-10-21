@@ -6,10 +6,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { itemTitle, useLookups, usePm } from '@/lib/pm/data';
 import { Empty, FilterChips } from '@/components/pm/ui';
 import { Select } from '@/components/pm/Select';
-import { dayBucket, describe, FeedLine, type ActKind, type ActivityRow } from '@/components/pm/Social';
+import { dayBucket, describe, FeedGroupLine, groupActivity, type ActKind, type ActivityRow, type FeedEntry } from '@/components/pm/Social';
 
 type F = 'all' | ActKind;
-const PAGE = 200;
+const PAGE = 500;
 
 export default function ActivityPage() {
   const { data, sb } = usePm();
@@ -21,6 +21,9 @@ export default function ActivityPage() {
   const [who, setWho] = useState('');
   const [proj, setProj] = useState('');
   const [system, setSystem] = useState(false);
+  // Nombres de ítems que ya no están cargados (eliminados): se piden aparte.
+  const [modNames, setModNames] = useState<Map<string, string>>(new Map());
+  const [names, setNames] = useState<Map<string, { name: string; sequence_id: number; project_id: string; module_id: string | null }>>(new Map());
 
   const load = useCallback(async (reset: boolean) => {
     if (!sb) return;
@@ -38,17 +41,55 @@ export default function ActivityPage() {
   }, [sb, who, proj, system, rows]);
   useEffect(() => { void load(true); }, [sb, who, proj, system]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const lines = useMemo(() => (data ? rows.map((a) => ({ a, d: describe(a, data, L) })).filter((x) => x.d && (f === 'all' || x.d.kind === f)) : []), [rows, data, L, f]);
+  useEffect(() => {
+    if (!sb || !data) return;
+    const known = new Set(data.items.map((w) => w.id));
+    const missing = [...new Set(rows.filter((a) => a.entity === 'work_item' && !known.has(a.entity_id) && !names.has(a.entity_id)).map((a) => a.entity_id))];
+    if (missing.length) void (async () => {
+      const m = new Map(names);
+      for (let i = 0; i < missing.length; i += 150) {
+        const { data: r } = await sb.schema('pm').from('work_items').select('id,name,sequence_id,project_id,module_id').in('id', missing.slice(i, i + 150));
+        (r || []).forEach((x) => m.set(x.id, x));
+      }
+      setNames(m);
+    })();
+    const knownM = new Set(data.modules.map((x) => x.id));
+    const missM = [...new Set(rows.filter((a) => a.entity === 'module' && !knownM.has(a.entity_id) && !modNames.has(a.entity_id)).map((a) => a.entity_id))];
+    if (missM.length) void (async () => {
+      const { data: r } = await sb.schema('pm').from('modules').select('id,module_type_id,iteration,name').in('id', missM.slice(0, 150));
+      const mm = new Map(modNames);
+      (r || []).forEach((x) => mm.set(x.id, x.name || `${data.moduleTypes.find((t) => t.id === x.module_type_id)?.name || 'Etapa'}${x.iteration > 1 && x.iteration < 100 ? ` ${x.iteration}` : ''}`));
+      setModNames(mm);
+    })();
+  }, [rows, sb, data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const groups = useMemo(() => {
+    if (!data) return [];
+    const lines = rows.map((a) => ({ a, d: describe(a, data, L) })).filter((x): x is FeedEntry => !!x.d && (f === 'all' || x.d.kind === f));
+    return groupActivity(lines, L, data, (id) => modNames.get(id));
+  }, [rows, data, L, f, modNames]);
   if (!data) return null;
-  const buckets: [string, typeof lines][] = [];
-  lines.forEach((l) => { const b = dayBucket(l.a.created_at); const last = buckets[buckets.length - 1]; if (last && last[0] === b) last[1].push(l); else buckets.push([b, [l]]); });
+  const buckets: [string, typeof groups][] = [];
+  groups.forEach((g) => { const b = dayBucket(g.head.a.created_at); const last = buckets[buckets.length - 1]; if (last && last[0] === b) last[1].push(g); else buckets.push([b, [g]]); });
+  const itemOf = (id: string) => {
+    const w = data.items.find((x) => x.id === id);
+    if (w) return { name: itemTitle(w), sequence_id: w.sequence_id, project_id: w.project_id, module_id: w.module_id, live: true };
+    const n = names.get(id);
+    return n ? { ...n, live: false } : null;
+  };
+  const detail = (a: ActivityRow) => {
+    const it = itemOf(a.entity_id);
+    const p = data.projects.find((x) => x.id === (it?.project_id || a.project_id));
+    if (!it) return <>ítem</>;
+    return <><span className="mono">{p?.identifier}-{it.sequence_id}</span>{it.live ? <Link href={`/proyectos/${it.project_id}?item=${a.entity_id}`}>{it.name}</Link> : it.name}</>;
+  };
   const ctx = (a: ActivityRow) => {
     const p = data.projects.find((x) => x.id === a.project_id);
     if (a.entity === 'work_item') {
-      const w = data.items.find((x) => x.id === a.entity_id);
-      return <>{p && <Link href={`/proyectos/${p.id}`}>{p.name}</Link>}{w && <> › <Link href={`/proyectos/${w.project_id}?item=${w.id}`}>{p?.identifier}-{w.sequence_id} {itemTitle(w)}</Link></>}{!w && ' › ítem eliminado'}</>;
+      const it = itemOf(a.entity_id);
+      return <>{p && <Link href={`/proyectos/${p.id}`}>{p.name}</Link>}{it && <> › {it.live ? <Link href={`/proyectos/${it.project_id}?item=${a.entity_id}`}>{p?.identifier}-{it.sequence_id} {it.name}</Link> : <>{p?.identifier}-{it.sequence_id} {it.name}</>}</>}</>;
     }
-    if (a.entity === 'module') { const m = data.modules.find((x) => x.id === a.entity_id); return <>{p && <Link href={`/proyectos/${p.id}`}>{p.name}</Link>}{m ? <> › etapa {L.moduleName(m)}</> : ' › etapa'}</>; }
+    if (a.entity === 'module') return p ? <Link href={`/proyectos/${p.id}`}>{p.name}</Link> : null;
     return p ? <Link href={`/proyectos/${p.id}`}>{p.name}</Link> : null;
   };
 
@@ -70,11 +111,12 @@ export default function ActivityPage() {
       </div>
       <div className="pm-page">
         <div style={{ maxWidth: 860, padding: '8px 24px 40px' }}>
-          {!busy && !lines.length && <Empty title="Sin actividad">No hay cambios con estos filtros.</Empty>}
+          {!busy && !groups.length && <Empty title="Sin actividad">No hay cambios con estos filtros.</Empty>}
           {buckets.map(([b, ls]) => (
             <section key={b}>
               <div className="pm-day-h">{b}</div>
-              <div className="pm-feed lined">{ls.map(({ a, d }) => <FeedLine key={a.id} a={a} d={d!} context={ctx(a)} />)}</div>
+              <div className="pm-feed lined">{ls.map((g) => <FeedGroupLine key={g.key} g={g} detail={detail}
+                context={g.summary && g.head.a.entity === 'work_item' ? (() => { const p = data.projects.find((x) => x.id === g.head.a.project_id); return p ? <Link href={`/proyectos/${p.id}`}>{p.name}</Link> : null; })() : ctx(g.head.a)} />)}</div>
             </section>
           ))}
           {!done && rows.length > 0 && <div style={{ padding: 16, textAlign: 'center' }}><button type="button" className="pm-btn" disabled={busy} onClick={() => void load(false)}>{busy ? 'Cargando…' : 'Cargar más'}</button></div>}

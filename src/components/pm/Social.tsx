@@ -295,3 +295,80 @@ export function FeedLine({ a, d, context }: { a: ActivityRow; d: NonNullable<Ret
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Agrupación: una acción del usuario = una transacción = mismo instante
+// (now() es igual para todas las filas de una transacción). Eliminar una etapa
+// con 63 ítems se ve como UNA línea, con el detalle desplegable.
+// ---------------------------------------------------------------------------
+export type FeedEntry = { a: ActivityRow; d: NonNullable<ReturnType<typeof describe>> };
+export interface FeedGroup { key: string; head: FeedEntry; rows: FeedEntry[]; summary: React.ReactNode | null }
+
+function verb(a: ActivityRow): string {
+  const ch = a.changes || {};
+  if (a.action === 'insert') return 'create';
+  if (ch.deleted_at) return ch.deleted_at[1] ? 'delete' : 'restore';
+  if (ch.state_id) return `state:${ch.state_id[1]}`;
+  if (ch.module_id || ch.parent_id) return 'move';
+  if (ch.start_date || ch.target_date || ch.actual_end || ch.actual_start) return 'dates';
+  if (a.action.startsWith('insert:work_item_comments')) return 'comment';
+  return 'other';
+}
+
+export function groupActivity(lines: FeedEntry[], L: ReturnType<typeof useLookups>, d: PmData, moduleName?: (id: string) => string | undefined): FeedGroup[] {
+  const map = new Map<string, FeedEntry[]>();
+  lines.forEach((l) => {
+    const k = `${l.a.actor_id}|${l.a.created_at}|${l.a.project_id}|${l.a.source}`;
+    map.set(k, [...(map.get(k) || []), l]);
+  });
+  return [...map.entries()].map(([key, rows]) => {
+    if (rows.length === 1) return { key, head: rows[0], rows: [], summary: null };
+    const mod = rows.find((r) => r.a.entity === 'module');
+    const items = rows.filter((r) => r.a.entity === 'work_item');
+    const n = items.length;
+    const vs = new Set(items.map((r) => verb(r.a)));
+    const one = vs.size === 1 ? [...vs][0] : null;
+    const plural = (x: number, s: string, p: string) => `${x} ${x === 1 ? s : p}`;
+    let summary: React.ReactNode;
+    if (mod) {
+      const m = d.modules.find((x) => x.id === mod.a.entity_id);
+      const name = m ? L.moduleName(m) : moduleName?.(mod.a.entity_id) || 'sin nombre';
+      const v = verb(mod.a);
+      summary = <>{v === 'delete' ? 'eliminó' : v === 'restore' ? 'restauró' : v === 'create' ? 'creó' : 'cambió'} la etapa <b>{name}</b>{n ? ` con ${plural(n, 'ítem', 'ítems')}` : ''}</>;
+    } else if (one === 'delete') summary = <>eliminó <b>{plural(n, 'ítem', 'ítems')}</b></>;
+    else if (one === 'restore') summary = <>restauró <b>{plural(n, 'ítem', 'ítems')}</b></>;
+    else if (one === 'create') summary = <>creó <b>{plural(n, 'ítem', 'ítems')}</b></>;
+    else if (one === 'move') summary = <>movió <b>{plural(n, 'ítem', 'ítems')}</b></>;
+    else if (one === 'dates') summary = <>cambió fechas de <b>{plural(n, 'ítem', 'ítems')}</b></>;
+    else if (one?.startsWith('state:')) summary = <>cambió <b>{plural(n, 'ítem', 'ítems')}</b> a <b>{L.state.get(one.slice(6))?.name || '?'}</b></>;
+    else summary = <>hizo <b>{plural(rows.length, 'cambio', 'cambios')}</b></>;
+    return { key, head: mod || rows[0], rows: rows.filter((r) => r !== mod), summary };
+  });
+}
+
+export function FeedGroupLine({ g, context, detail }: { g: FeedGroup; context?: React.ReactNode; detail: (a: ActivityRow) => React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  if (!g.summary) return <FeedLine a={g.head.a} d={g.head.d} context={context} />;
+  return (
+    <div className="pm-feed-group">
+      <FeedLine a={g.head.a} d={{ ...g.head.d, text: g.summary }} context={
+        <>
+          {context}
+          <button type="button" className="pm-feed-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <Icon d={open ? 'M4 6l4 4 4-4' : 'M6 4l4 4-4 4'} size={11} />{open ? 'Ocultar detalle' : `Ver ${g.rows.length} ${g.rows.length === 1 ? 'cambio' : 'cambios'}`}
+          </button>
+        </>
+      } />
+      {open && (
+        <div className="pm-feed-sub">
+          {g.rows.map(({ a, d }) => (
+            <div key={a.id} className="pm-feed-subline">
+              <span className="pm-feed-subname">{detail(a)}</span>
+              <span className="pm-feed-t">{d.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
