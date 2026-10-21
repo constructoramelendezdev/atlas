@@ -177,11 +177,13 @@ export function Composer({ itemId, onPosted, placeholder = 'Escribe un comentari
 export interface ActivityRow { id: number; entity: string; entity_id: string; project_id: string | null; action: string; actor_id: string | null; source: string; changes: Record<string, any> | null; created_at: string }
 export type ActKind = 'status' | 'dates' | 'comment' | 'assign' | 'structure' | 'other';
 
-const NOISE = new Set(['sort_order', 'updated_at', 'updated_by', 'sequence_id', 'standard_workdays', 'created_at', 'created_by', 'search', 'fts']);
+const NOISE = new Set(['sort_order', 'updated_at', 'updated_by', 'sequence_id', 'standard_workdays', 'created_at', 'created_by', 'search', 'fts',
+  'type_id', 'last_sequence', 'template_version_id', 'template_item_id', 'workspace_id', 'project_id', 'id', 'deleted_by', 'iteration', 'repeats_id']);
 const FIELD: Record<string, string> = {
   name: 'nombre', description: 'descripción', priority: 'prioridad', progress: 'avance', start_date: 'inicio', target_date: 'fecha vigente',
   actual_start: 'inicio real', actual_end: 'entrega real', duration_workdays: 'duración', module_id: 'etapa', parent_id: 'capítulo', class: 'tipo',
   lead_id: 'líder', complexity_level: 'complejidad', segment_id: 'segmento', project_type_id: 'tipo de proyecto', identifier: 'prefijo', macroproject_id: 'macroproyecto',
+  allocation_pct: 'dedicación', end_date: 'fin', status: 'estado', notes: 'nota', capacity_pct: 'capacidad', color: 'color',
   duration_factor: 'factor de duración', committed_due: 'fecha planillada', sheets_planned: 'planos planeados', sheets_delivered: 'planos entregados', sheets_changed: 'planos con cambios',
 };
 const isDate = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -196,10 +198,16 @@ export function describe(a: ActivityRow, d: PmData, L: ReturnType<typeof useLook
     if (k === 'module_id') { const m = d.modules.find((x) => x.id === v); return m ? L.moduleName(m) : 'otra etapa'; }
     if (k === 'parent_id') { const w = d.items.find((x) => x.id === v); return w ? itemTitle(w) : 'otro capítulo'; }
     if (k === 'lead_id' || k === 'person_id') return personName(L.person.get(v));
-    if (k === 'progress') return `${v} %`;
+    if (k === 'class') return ({ epic: 'Capítulo', task: 'Tarea', milestone: 'Hito', deliverable: 'Entregable', issue: 'Incidencia' } as Record<string, string>)[v] || String(v);
+    if (k === 'segment_id' || k === 'project_type_id') return d.lookups.find((x) => x.id === v)?.name || '(otro)';
+    if (k === 'macroproject_id') return d.macroprojects.find((x) => x.id === v)?.name || '(otro)';
+    if (k === 'complexity_level') { const c = d.complexity.find((x) => x.level === Number(v)); return c ? `${c.level} · ${c.name}` : String(v); }
+    if (k === 'progress' || k === 'allocation_pct' || k === 'capacity_pct') return `${v} %`;
+    if (k === 'status') return ({ active: 'activa', ended: 'terminada', planned: 'planeada' } as Record<string, string>)[v] || String(v);
     if (k === 'duration_workdays') return `${v} d`;
     if (isDate(v)) return fmtDate(v);
     if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) return fmtDate(v.slice(0, 10));
+    if (typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(v)) return '(otro)';
     return String(v).length > 60 ? String(v).slice(0, 60) + '…' : String(v);
   };
   if (a.action === 'insert:work_item_comments') return { kind: 'comment', system, text: <>comentó: <span className="pm-quote">{plainMentions(String(ch.body || '')).slice(0, 160)}</span></> };
@@ -209,6 +217,15 @@ export function describe(a: ActivityRow, d: PmData, L: ReturnType<typeof useLook
     const sup = ch.kind === 'support';
     return { kind: 'assign', system, text: a.action.startsWith('insert') ? <>{sup ? 'agregó de apoyo a' : 'asignó a'} <b>{who}</b></> : <>quitó a <b>{who}</b>{sup ? ' del apoyo' : ''}</> };
   }
+  if (a.entity === 'assignment') {
+    const asg = d.assignments.find((x) => x.id === a.entity_id);
+    const who = personName(L.person.get(ch.person_id || asg?.person_id));
+    if (a.action.startsWith('insert')) return { kind: 'assign', system, text: <>asignó a <b>{who}</b> al proyecto{ch.allocation_pct != null ? <> con {ch.allocation_pct} %</> : ''}</> };
+    if (a.action.startsWith('delete')) return { kind: 'assign', system, text: <>quitó a <b>{who}</b> del proyecto</> };
+    const ks = Object.keys(ch).filter((k) => FIELD[k] && !NOISE.has(k));
+    if (!ks.length) return null;
+    return { kind: 'assign', system, text: <>cambió la asignación de <b>{who}</b>: {ks.map((k, i) => <span key={k}>{i ? ' · ' : ''}{FIELD[k]} {val(k, ch[k][0])} → <b>{val(k, ch[k][1])}</b></span>)}</> };
+  }
   if (a.action.startsWith('insert:') || a.action.startsWith('delete:')) {
     if (a.action.endsWith('deliverable_details') && a.action.startsWith('insert')) return { kind: 'structure', system, text: <>lo marcó como entregable</> };
     return null; // etiquetas, detalle de incidencias: ruido
@@ -216,7 +233,8 @@ export function describe(a: ActivityRow, d: PmData, L: ReturnType<typeof useLook
   const what = a.entity === 'project' ? 'el proyecto' : a.entity === 'module' ? 'la etapa' : '';
   if (a.action === 'insert') return { kind: 'structure', system, text: <>creó {what || 'el ítem'}</> };
   if (a.action === 'delete') return { kind: 'structure', system, text: <>borró {what || 'el ítem'} definitivamente</> };
-  const keys = Object.keys(ch).filter((k) => !NOISE.has(k));
+  // Solo campos con nombre conocido; columnas técnicas no se muestran.
+  const keys = Object.keys(ch).filter((k) => !NOISE.has(k) && (FIELD[k] || k === 'state_id' || k === 'deleted_at'));
   if (!keys.length) return null;
   if ('deleted_at' in ch) return { kind: 'structure', system, text: ch.deleted_at[1] ? <>eliminó {what || 'el ítem'}</> : <>restauró {what || 'el ítem'}</> };
   if ('state_id' in ch) return { kind: 'status', system, text: <>cambió el estado de <b>{val('state_id', ch.state_id[0])}</b> a <b>{val('state_id', ch.state_id[1])}</b></> };
@@ -227,7 +245,7 @@ export function describe(a: ActivityRow, d: PmData, L: ReturnType<typeof useLook
   if (keys.includes('module_id') || keys.includes('parent_id')) return { kind: 'structure', system, text: <>lo movió a <b>{keys.includes('parent_id') && ch.parent_id[1] ? val('parent_id', ch.parent_id[1]) : val('module_id', (ch.module_id || [])[1])}</b></> };
   return {
     kind: 'other', system,
-    text: <>{keys.slice(0, 3).map((k, i) => <span key={k}>{i ? ' · ' : ''}{k === 'description' ? 'editó la descripción' : <>{FIELD[k] || k}: {val(k, ch[k][0])} → <b>{val(k, ch[k][1])}</b></>}</span>)}</>,
+    text: <>{keys.slice(0, 3).map((k, i) => <span key={k}>{i ? ' · ' : ''}{k === 'description' ? 'editó la descripción' : <>cambió {FIELD[k]}: {val(k, ch[k][0])} → <b>{val(k, ch[k][1])}</b></>}</span>)}</>,
   };
 }
 

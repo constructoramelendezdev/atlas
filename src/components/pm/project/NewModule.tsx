@@ -44,10 +44,10 @@ export function NewModule({ project, modules, pmc, L, onClose }: { project: Proj
         if (e2) setErr(`La etapa se creó, pero no se pudo aplicar el factor: ${e2.message}`);
       }
     } else {
-      const iteration = Math.max(0, ...existing.map((m) => m.iteration)) + 1;
-      const { data: ins, error } = await pm.from('modules').insert({ project_id: project.id, module_type_id: type, iteration, start_date: start }).select('id').single();
+      // La base calcula la iteración (incluye etapas eliminadas, que siguen ocupando su número).
+      const { data: mid, error } = await pm.rpc('create_module', { p_project: project.id, p_module_type: type, p_start: start });
       if (error) { setErr(error.message); setBusy(false); return; }
-      moduleId = ins.id;
+      moduleId = mid as string;
     }
     await reload();
     setBusy(false);
