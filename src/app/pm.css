@@ -605,3 +605,5 @@ thead .pm-fc-person{z-index:3;color:var(--ink-3)}
 .pm-fc-line a:hover{text-decoration:underline}
 .pm-fc .dim{color:var(--ink-3)}
 @media (max-width:900px){.pm-fc-detail-b{grid-template-columns:1fr}}
+.pm-ghost-input.pm-missing{background:#FFF8EA;border-color:#F1DDB0}
+.pm-ghost-input.pm-missing::placeholder{color:#9A6B00}
