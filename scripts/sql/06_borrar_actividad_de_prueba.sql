@@ -7,7 +7,6 @@
 begin;
 select count(*) as filas_a_borrar from pm.activity;
 delete from pm.activity;
--- Opcional: vaciar también la Bandeja (avisos de prueba). Quita los dos guiones de la línea siguiente.
--- delete from pm.notifications;
+delete from pm.notifications;   -- avisos de prueba de la Bandeja (borra esta línea si quieres conservarlos)
 select count(*) as filas_restantes from pm.activity;
 commit;

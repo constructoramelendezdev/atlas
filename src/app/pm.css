@@ -548,3 +548,12 @@ textarea.pm-input{height:auto;padding:8px 9px;resize:vertical;line-height:1.5}
 .pm-composer textarea:focus-visible{outline:none}
 .pm-inbox-tabs{scrollbar-width:none}
 .pm-inbox-tabs::-webkit-scrollbar{display:none}
+.pm-feed-more{display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:0;margin-left:8px;font-size:11.5px;color:var(--ink-2);font-weight:500}
+.pm-feed-more:hover{color:var(--ink);text-decoration:underline}
+.pm-feed-group{border-bottom:1px solid var(--grid-line)}
+.pm-feed-group:last-child{border-bottom:0}
+.pm-feed-group .pm-feed-line{border-bottom:0}
+.pm-feed-sub{margin:0 0 10px 30px;border-left:2px solid var(--line);padding:2px 0 2px 12px;display:grid;gap:3px;max-height:360px;overflow:auto}
+.pm-feed-subline{display:flex;gap:10px;font-size:12px;line-height:1.4;min-width:0}
+.pm-feed-subname{flex:0 1 55%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.pm-feed-subname .mono{color:var(--ink-3);font-size:11px;margin-right:6px}
