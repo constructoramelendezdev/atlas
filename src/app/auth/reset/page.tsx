@@ -5,6 +5,8 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { getBrowserSupabase } from '@/lib/supabase/client';
+import { AuthShell } from '@/components/AuthShell';
+import { PasswordInput } from '@/components/PasswordInput';
 
 export default function ResetPage() {
   return <Suspense><Inner /></Suspense>;
@@ -49,29 +51,25 @@ function Inner() {
     router.refresh();
   };
 
-  const inp: React.CSSProperties = { width: '100%', height: 44, border: '1px solid #E2E0DB', borderRadius: 10, padding: '0 13px', fontSize: 14 };
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#F3F3F0', padding: 24, fontFamily: 'system-ui, sans-serif' }}>
-      <div style={{ width: 420, maxWidth: '100%', background: '#fff', border: '1px solid #E7E5E0', borderRadius: 18, padding: '32px 30px', boxShadow: '0 24px 70px rgba(0,0,0,.10)' }}>
-        <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 14 }}>Nueva contraseña</div>
-        {ready === 'checking' && <div style={{ fontSize: 13, color: '#8d8983' }}>Verificando el enlace…</div>}
-        {ready === 'bad' && (
-          <div style={{ fontSize: 13, color: '#A8121A', display: 'grid', gap: 12 }}>
-            <span>El enlace no es válido o ya venció{err ? ` (${err})` : ''}. Pide uno nuevo desde «¿Olvidaste tu contraseña?» y ábrelo en el mismo navegador donde lo pediste.</span>
-            <a href="/login" style={{ color: '#C00000', fontWeight: 600 }}>Volver a iniciar sesión</a>
-          </div>
-        )}
-        {ready === 'ok' && (
-          <form onSubmit={submit} style={{ display: 'grid', gap: 12 }}>
-            <input type="password" style={inp} value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Nueva contraseña" aria-label="Nueva contraseña" autoFocus required />
-            <input type="password" style={inp} value={pw2} onChange={(e) => setPw2(e.target.value)} placeholder="Repítela" aria-label="Repite la contraseña" required />
-            {err && <div style={{ fontSize: 11.5, color: '#A8121A', background: '#FCE7E8', borderRadius: 8, padding: '9px 12px' }}>{err}</div>}
-            <button type="submit" disabled={busy} style={{ height: 44, border: 'none', borderRadius: 10, background: '#C00000', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: busy ? 0.7 : 1 }}>
-              {busy ? 'Guardando…' : 'Guardar y entrar'}
-            </button>
-          </form>
-        )}
-      </div>
-    </div>
+    <AuthShell>
+      <h2>Nueva contraseña</h2>
+      <p className="sub">Elige una contraseña de al menos 8 caracteres.</p>
+      {ready === 'checking' && <p className="sub">Verificando el enlace…</p>}
+      {ready === 'bad' && (
+        <>
+          <div className="au-msg err">El enlace no es válido o ya venció{err ? ` (${err})` : ''}. Pide uno nuevo desde «¿Olvidaste tu contraseña?» y ábrelo en el mismo navegador donde lo pediste.</div>
+          <a className="au-link" href="/login">Volver a iniciar sesión</a>
+        </>
+      )}
+      {ready === 'ok' && (
+        <form onSubmit={submit}>
+          <div className="au-field"><label htmlFor="pw1">Nueva contraseña</label><PasswordInput id="pw1" value={pw} onChange={setPw} autoFocus autoComplete="new-password" /></div>
+          <div className="au-field"><label htmlFor="pw2">Repítela</label><PasswordInput id="pw2" value={pw2} onChange={setPw2} autoComplete="new-password" /></div>
+          {err && <div className="au-msg err" role="alert">{err}</div>}
+          <button type="submit" className="au-submit" disabled={busy}>{busy ? 'Guardando…' : 'Guardar y entrar'}</button>
+        </form>
+      )}
+    </AuthShell>
   );
 }
