@@ -1,0 +1,70 @@
+/* ---- Inicio de sesión: panel de marca + formulario ---- */
+.au{min-height:100vh;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(420px,1fr);background:#fff;font-family:var(--font);color:var(--ink)}
+.au-brand{position:relative;overflow:hidden;background:#141312;color:#F2F1EE;display:flex;flex-direction:column;padding:40px 56px;isolation:isolate}
+/* retícula de plano: líneas finas cada 24 px y más marcadas cada 120 px */
+.au-brand::before{content:'';position:absolute;inset:0;z-index:-1;opacity:.55;
+  background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px),
+    linear-gradient(rgba(255,255,255,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.06) 1px,transparent 1px);
+  background-size:24px 24px,24px 24px,120px 120px,120px 120px;
+  mask-image:radial-gradient(ellipse 90% 80% at 30% 40%,#000 40%,transparent 100%)}
+.au-logo{display:flex;align-items:center;gap:14px}
+.au-logo .mark{width:44px;height:44px}
+.au-logo .word{height:34px;filter:invert(1)}
+.au-copy{max-width:560px}
+.au-kicker{display:inline-flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#B9B7B1;border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:6px 12px}
+.au-kicker i{width:6px;height:6px;border-radius:50%;background:#E5322D}
+.au-copy h1{font-size:clamp(34px,4.2vw,56px);line-height:1.04;letter-spacing:-.025em;font-weight:700;margin:22px 0 16px;color:#fff}
+.au-copy h1 em{font-style:normal;color:#E5322D}
+.au-copy p{font-size:15px;line-height:1.55;color:#B9B7B1;margin:0;max-width:460px}
+/* cronograma decorativo */
+.au-gantt{padding-bottom:26px!important;margin:auto 0;max-width:600px;width:100%;border:1px solid rgba(255,255,255,.1);border-radius:14px;background:rgba(255,255,255,.025);padding:16px 18px 14px;position:relative}
+.au-gantt-h{display:grid;grid-template-columns:140px repeat(6,1fr);font-size:10.5px;color:#7E7C76;text-transform:uppercase;letter-spacing:.06em;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.08)}
+.au-row{display:grid;grid-template-columns:140px 1fr;align-items:center;height:34px;font-size:12.5px;color:#D6D4CF}
+.au-row .lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:10px}
+.au-track{position:relative;height:100%}
+.au-bar{position:absolute;top:11px;height:12px;border-radius:4px;background:#3B3A37;transform-origin:left;animation:au-grow .9s cubic-bezier(.2,.7,.2,1) both}
+.au-bar.done{background:#5E5C57}
+.au-bar.now{background:#E5322D}
+.au-bar.next{background:transparent;border:1px dashed #5E5C57}
+.au-ms{position:absolute;top:11px;width:12px;height:12px;background:#F2F1EE;transform:rotate(45deg);margin-left:-6px;animation:au-fade .6s 1s both}
+.au-today{position:absolute;top:34px;bottom:12px;width:1px;background:#E5322D;opacity:.8}
+.au-today span{position:absolute;bottom:-18px;left:-12px;font-size:10px;color:#E5322D;letter-spacing:.06em;text-transform:uppercase}
+@keyframes au-grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes au-fade{from{opacity:0}to{opacity:1}}
+.au-foot{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#7E7C76;margin-top:36px}
+/* formulario */
+.au-form-side{display:flex;flex-direction:column;padding:40px 56px}
+.au-form-wrap{margin:auto 0;width:100%;max-width:380px;align-self:center}
+.au-form-wrap h2{font-size:28px;letter-spacing:-.02em;font-weight:700;margin:0 0 6px}
+.au-form-wrap .sub{font-size:14px;color:var(--ink-3);margin:0 0 28px}
+.au-field{display:grid;gap:6px;margin-bottom:14px}
+.au-field label{font-size:12.5px;font-weight:600;color:var(--ink-2)}
+.au-input{position:relative}
+.au-input input{width:100%;height:46px;border:1px solid #E2E0DB;border-radius:10px;padding:0 14px;font-size:14.5px;background:#FAFAF8;color:var(--ink);transition:border-color .15s,background .15s,box-shadow .15s}
+.au-input input:hover{border-color:#CFCDC7}
+.au-input input:focus{outline:none;border-color:#1A1A19;background:#fff;box-shadow:0 0 0 3px rgba(26,26,25,.08)}
+.au-input .eye{position:absolute;right:6px;top:7px;width:32px;height:32px;border:0;background:none;color:#8D8983;border-radius:8px;display:grid;place-items:center;cursor:pointer}
+.au-input .eye:hover{color:var(--ink);background:#F0EFEB}
+.au-row-between{display:flex;justify-content:space-between;align-items:center;margin:-4px 0 18px}
+.au-link{border:0;background:none;padding:0;font:inherit;font-size:12.5px;font-weight:600;color:#C00000;cursor:pointer}
+.au-link:hover{text-decoration:underline;text-underline-offset:2px}
+.au-submit{width:100%;height:46px;border:0;border-radius:10px;background:#C00000;color:#fff;font-size:14.5px;font-weight:600;cursor:pointer;transition:background .15s,transform .05s}
+.au-submit:hover{background:#A00000}
+.au-submit:active{transform:translateY(1px)}
+.au-submit:disabled{opacity:.6;cursor:default}
+.au-msg{font-size:12.5px;border-radius:10px;padding:10px 12px;margin-bottom:14px;line-height:1.45}
+.au-msg.err{background:#FCE7E8;color:#A8121A}
+.au-msg.ok{background:#E8F5EF;color:#0A6553}
+.au-alt{margin-top:22px;font-size:13px;color:var(--ink-3);text-align:center}
+.au-note{display:flex;gap:8px;align-items:flex-start;margin-top:28px;padding-top:18px;border-top:1px solid #EEECE8;font-size:12px;color:#8D8983;line-height:1.5}
+.au-legal{display:flex;justify-content:space-between;font-size:11.5px;color:#A3A09A}
+.au-mobile-logo{display:none}
+@media (max-width:960px){
+  .au{grid-template-columns:1fr}
+  .au-brand{display:none}
+  .au-form-side{padding:28px 20px}
+  .au-mobile-logo{display:flex;align-items:center;gap:10px;margin-bottom:36px}
+  .au-mobile-logo .mark{width:36px;height:36px}
+  .au-mobile-logo .word{height:26px}
+}
+@media (prefers-reduced-motion:reduce){.au-bar,.au-ms{animation:none}}

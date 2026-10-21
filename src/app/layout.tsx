@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import './pm.css';
+import './auth.css';
 
 export const metadata: Metadata = {
   title: 'Atlas · Constructora Meléndez',
