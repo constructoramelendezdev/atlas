@@ -246,7 +246,9 @@ export function PeopleSettings() {
                     <span style={{ minWidth: 0 }}>
                       <input className="pm-ghost-input" defaultValue={p.full_name} key={p.full_name} disabled={!admin} aria-label="Nombre"
                         onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== p.full_name) void updP(p.id, { full_name: v }); }} />
-                      <span style={{ display: 'block', fontSize: 11.5, color: 'var(--ink-3)' }} className="truncate">{p.email || 'sin correo'}</span>
+                      <input className="pm-ghost-input" type="email" style={{ fontSize: 11.5, color: 'var(--ink-3)', height: 22, padding: '0 6px' }} defaultValue={p.email || ''} key={p.email || ''}
+                        placeholder="agregar correo…" disabled={!admin} aria-label={`Correo de ${personName(p)}`}
+                        onBlur={(e) => { const v = e.target.value.trim().toLowerCase() || null; if (v !== (p.email || null)) void updP(p.id, { email: v }); }} />
                     </span>
                   </div></td>
                   <td><div className="cell"><Select variant="inline" size="sm" disabled={!admin} value={p.role_id || ''} ariaLabel={`Rol de ${personName(p)}`} options={roleOpts} onChange={(v) => void updP(p.id, { role_id: v || null })} /></div></td>
@@ -281,13 +283,32 @@ function AddPerson({ pmc, roleOpts, onClose }: { pmc: Pm; roleOpts: { value: str
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (!data || !sb) return null;
+  const [dup, setDup] = useState<{ id: string; full_name: string; email: string | null; active: boolean; member: boolean } | null>(null);
+  // Mismo criterio que el índice único de la base: sin tildes, minúsculas, espacios simples.
+  const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const completeExisting = async () => {
+    if (!dup) return;
+    setBusy(true); setErr(null);
+    const pm = sb.schema('pm');
+    const email = f.email.trim().toLowerCase() || null;
+    const a = await pm.from('people').update({ full_name: f.name.trim(), ...(email ? { email } : {}), ...(f.role ? { role_id: f.role } : {}), capacity_pct: Number(f.cap) || 100, active: true }).eq('id', dup.id);
+    const b = a.error ? a : dup.member
+      ? await pm.from('workspace_members').update({ role: f.access, is_active: true }).eq('workspace_id', data.wsId).eq('person_id', dup.id)
+      : await pm.from('workspace_members').insert({ workspace_id: data.wsId, person_id: dup.id, role: f.access, is_active: true });
+    setBusy(false);
+    if (b.error) { setErr(b.error.message); return; }
+    toast(`Datos de ${f.name.trim()} actualizados`); onClose(); void pmc.reload();
+  };
   const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); setErr(null);
+    e.preventDefault(); setErr(null); setDup(null);
     const email = f.email.trim().toLowerCase();
     if (!f.name.trim()) { setErr('Escribe el nombre.'); return; }
-    if (email && data.people.some((p) => (p.email || '').toLowerCase() === email)) { setErr('Ya existe una persona con ese correo.'); return; }
-    setBusy(true);
     const pm = sb.schema('pm');
+    // ¿Ya existe (también inactiva o importada sin correo)?
+    const { data: all } = await pm.from('people').select('id,full_name,email,active');
+    const same = (all || []).find((p) => norm(p.full_name) === norm(f.name) || (email && (p.email || '').toLowerCase() === email));
+    if (same) { setDup({ ...same, member: data.members.has(same.id) }); return; }
+    setBusy(true);
     const id = crypto.randomUUID();
     const a = await pm.from('people').insert({ id, full_name: f.name.trim(), email: email || null, role_id: f.role || null, capacity_pct: Number(f.cap) || 100, active: true });
     const b = a.error ? a : await pm.from('workspace_members').insert({ workspace_id: data.wsId, person_id: id, role: f.access, is_active: true });
@@ -298,17 +319,25 @@ function AddPerson({ pmc, roleOpts, onClose }: { pmc: Pm; roleOpts: { value: str
   return (
     <Modal title="Agregar persona" onClose={onClose}>
       <form onSubmit={submit} style={{ display: 'grid', gap: 12, width: 420 }}>
-        <Field label="Nombre completo"><input className="pm-input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required /></Field>
-        <Field label="Correo corporativo"><input className="pm-input" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="nombre@constructoramelendez.com" /></Field>
+        <Field label="Nombre completo"><input className="pm-input" value={f.name} onChange={(e) => { setF({ ...f, name: e.target.value }); setDup(null); }} required /></Field>
+        <Field label="Correo corporativo"><input className="pm-input" type="email" value={f.email} onChange={(e) => { setF({ ...f, email: e.target.value }); setDup(null); }} placeholder="nombre@constructoramelendez.com" /></Field>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 90px', gap: 10 }}>
           <Field label="Rol"><Select className="pm-sel-block" value={f.role} onChange={(v) => setF({ ...f, role: v })} options={roleOpts} /></Field>
           <Field label="Acceso"><Select className="pm-sel-block" value={f.access} onChange={(v) => setF({ ...f, access: v })} options={ACCESS} menuWidth={240} /></Field>
           <Field label="Capacidad %"><input className="pm-input" type="number" min={0} max={200} step={5} value={f.cap} onChange={(e) => setF({ ...f, cap: e.target.value })} /></Field>
         </div>
         {err && <div style={{ color: 'var(--red)', fontSize: 12.5 }}>{err}</div>}
+        {dup && (
+          <div style={{ fontSize: 12.5, background: '#FFF8EA', border: '1px solid #F1DDB0', borderRadius: 8, padding: '10px 12px', color: '#5C4400' }}>
+            <b>{dup.full_name}</b> ya está en ATLAS{dup.email ? ` (${dup.email})` : ' sin correo'}{dup.active ? '' : ', inactiva'}. Seguramente vino de la importación.
+            ¿Completamos sus datos con lo que escribiste en vez de crear una persona nueva? Conserva su historial y asignaciones.
+          </div>
+        )}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button type="button" className="pm-btn" onClick={onClose}>Cancelar</button>
-          <button type="submit" className="pm-btn primary" disabled={busy}>{busy ? 'Guardando…' : 'Agregar'}</button>
+          {dup
+            ? <button type="button" className="pm-btn primary" disabled={busy} onClick={() => void completeExisting()}>{busy ? 'Guardando…' : 'Completar datos'}</button>
+            : <button type="submit" className="pm-btn primary" disabled={busy}>{busy ? 'Guardando…' : 'Agregar'}</button>}
         </div>
       </form>
     </Modal>
