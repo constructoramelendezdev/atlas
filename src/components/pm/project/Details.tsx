@@ -12,7 +12,11 @@ import { DateField } from '../DateField';
 export function Details({ project, pmc, L }: { project: Project; pmc: Pm; L: Lk }) {
   const { data, toast } = pmc;
   const router = useRouter();
+  const [confirmDel, setConfirmDel] = useState(false);
+  const [typed, setTyped] = useState('');
   if (!data) return null;
+  const isAdmin = data.members.get(data.me?.id || '')?.role === 'admin';
+  const cancelled = L.statesOf('project').find((s) => s.group === 'cancelled');
   const upd = (patch: Partial<Project>) => pmc.saveRow('projects', project.id, patch as Record<string, unknown>, 'No se pudo guardar el proyecto');
   const sel = (label: string, value: string | null, options: { id: string; name: string }[], key: keyof Project) => (
     <Field label={label}>
@@ -65,7 +69,36 @@ export function Details({ project, pmc, L }: { project: Project; pmc: Pm; L: Lk 
         <Field label="Descripción"><textarea className="pm-input" rows={4} defaultValue={project.description || ''} onBlur={(e) => { const v = e.target.value.trim() || null; if (v !== project.description) void upd({ description: v }); }} /></Field>
         <div style={{ fontSize: 12, color: 'var(--ink-3)' }}>La complejidad y el segmento ajustan la duración estándar de las tareas al aplicar plantillas de etapa.</div>
         <RenumberCard project={project} pmc={pmc} />
-        <div><button type="button" className="pm-btn" style={{ color: 'var(--red)' }} onClick={archive}>Eliminar proyecto</button></div>
+        <div className="pm-card" style={{ display: 'grid', gap: 8 }}>
+          <b style={{ fontSize: 13 }}>Cerrar el proyecto</b>
+          <span style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>
+            Si el proyecto no sigue, cámbialo a <b>{cancelled?.name || 'Cancelado'}</b>: deja de contar en carga y vencidos, pero conserva todo lo trabajado (ítems, versiones, actividad).
+          </span>
+          {cancelled && project.state_id !== cancelled.id && (
+            <div><button type="button" className="pm-btn" onClick={() => void upd({ state_id: cancelled.id })}>Marcar como {cancelled.name}</button></div>
+          )}
+          {isAdmin && (
+            <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>
+              ¿Era un proyecto de prueba? <button type="button" className="pm-textbtn" style={{ color: 'var(--red)' }} onClick={() => setConfirmDel(true)}>Eliminarlo</button> (solo administradores).
+            </span>
+          )}
+        </div>
+        {confirmDel && (
+          <Modal title="Eliminar proyecto" onClose={() => setConfirmDel(false)}>
+            <div style={{ display: 'grid', gap: 12, width: 420 }}>
+              <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-2)' }}>
+                Desaparece de todas las vistas junto con sus etapas, ítems y asignaciones, y en 90 días se borra definitivamente. Úsalo solo para proyectos de prueba; para un proyecto real que se detiene, márcalo como {cancelled?.name || 'Cancelado'}.
+              </p>
+              <Field label={`Escribe ${project.identifier} para confirmar`}>
+                <input className="pm-input" value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus />
+              </Field>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="pm-btn" onClick={() => setConfirmDel(false)}>Cancelar</button>
+                <button type="button" className="pm-btn primary" disabled={typed.trim().toUpperCase() !== project.identifier.toUpperCase()} onClick={() => { setConfirmDel(false); archive(); }}>Eliminar</button>
+              </div>
+            </div>
+          </Modal>
+        )}
       </div>
     </div>
   );

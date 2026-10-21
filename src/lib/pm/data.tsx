@@ -186,10 +186,16 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
   });
   const memberMap = new Map<string, { role: string; is_active: boolean }>(members.map((m) => [m.person_id, { role: m.role, is_active: m.is_active }]));
 
+  // Lo que cuelga de un proyecto eliminado no se muestra en ninguna vista
+  // (ítems sueltos con código «?-131», dedicación a «Proyecto eliminado», etc.).
+  const liveProjects = new Set(projects.map((p) => p.id));
+  const liveModules = modules.filter((m) => liveProjects.has(m.project_id));
+  const liveItems = items.filter((w) => liveProjects.has(w.project_id));
+
   return {
     wsId,
     teamId: teams[0]?.id ?? null,
-    states, lookups, macroprojects: macros, moduleTypes: mtypes, itemTypes: itypes, projects, modules, items,
+    states, lookups, macroprojects: macros, moduleTypes: mtypes, itemTypes: itypes, projects, modules: liveModules, items: liveItems,
     deliverables: new Map(delivs.map((d) => [d.work_item_id, d])),
     assignees: assigneeMap,
     support: supportMap,
@@ -198,7 +204,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
       .map((p) => ({ ...p, capacity_pct: p.capacity_pct == null ? null : Number(p.capacity_pct) })),
     roles,
     members: memberMap,
-    assignments: asg.map((a) => ({ ...a, allocation_pct: Number(a.allocation_pct) || 0 })),
+    assignments: asg.filter((a) => liveProjects.has(a.project_id)).map((a) => ({ ...a, allocation_pct: Number(a.allocation_pct) || 0 })),
     templates: tpls.map((t) => ({ ...t, version_id: versions.find((v) => v.template_id === t.id)?.id ?? null })),
     holidays: new Set(hol.map((h) => h.day as string)),
     complexity: cx,
@@ -471,8 +477,14 @@ export function projectStats(d: PmData, p: Project, groupOf: (id: string) => Sta
 }
 
 // Carga de cada persona = suma de dedicación de asignaciones activas vigentes.
+// Proyectos terminados o cancelados no suman carga aunque la asignación siga abierta.
+export function closedProjects(d: PmData) {
+  const closed = new Set(d.states.filter((s) => s.group === 'completed' || s.group === 'cancelled').map((s) => s.id));
+  return new Set(d.projects.filter((p) => closed.has(p.state_id)).map((p) => p.id));
+}
 export function personLoad(d: PmData, personId: string, day = todayIso()) {
+  const closed = closedProjects(d);
   return d.assignments
-    .filter((a) => a.person_id === personId && a.status === 'active' && (!a.end_date || a.end_date >= day) && (!a.start_date || a.start_date <= day))
+    .filter((a) => a.person_id === personId && a.status === 'active' && !closed.has(a.project_id) && (!a.end_date || a.end_date >= day) && (!a.start_date || a.start_date <= day))
     .reduce((s, a) => s + a.allocation_pct, 0);
 }

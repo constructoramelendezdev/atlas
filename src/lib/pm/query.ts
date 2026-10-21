@@ -2,7 +2,7 @@
 // (datos → filtros → agrupación → medida → gráfico), como el visor BIM.
 // Los conjuntos de datos se derivan de PmData en el cliente.
 
-import { DONE, itemTitle, personLoad, todayIso, type PmData, type StateGroup } from './data';
+import { closedProjects, DONE, itemTitle, personLoad, todayIso, type PmData, type StateGroup } from './data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type FieldType = 'text' | 'num' | 'date';
@@ -242,7 +242,8 @@ export function buildRows(d: PmData, src: SourceKey, projectId?: string | null):
       };
     });
   }
-  const activeAsg = d.assignments.filter((a) => a.status === 'active' && (!a.end_date || a.end_date >= today) && (!a.start_date || a.start_date <= today));
+  const closedP = closedProjects(d);
+  const activeAsg = d.assignments.filter((a) => a.status === 'active' && !closedP.has(a.project_id) && (!a.end_date || a.end_date >= today) && (!a.start_date || a.start_date <= today));
   if (src === 'people') {
     const inProject = projectId ? new Set(activeAsg.filter((a) => a.project_id === projectId).map((a) => a.person_id)) : null;
     return d.people.filter((p) => !inProject || inProject.has(p.id)).map((p) => {
