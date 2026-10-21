@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Fragment, Suspense, useMemo, useState } from 'react';
-import { fmtDate, personLoad, personName, todayIso, useLookups, usePm, type Assignment } from '@/lib/pm/data';
+import { fmtDate, personLoad, closedProjects, personName, todayIso, useLookups, usePm, type Assignment } from '@/lib/pm/data';
 import { Avatar, Empty, FilterChips, Icon } from '@/components/pm/ui';
 import { Select } from '@/components/pm/Select';
 import { DateField } from '@/components/pm/DateField';
@@ -29,9 +29,10 @@ function Capacity() {
 
   const rows = useMemo(() => {
     if (!data) return [];
+    const closed = closedProjects(data);
     return data.people.map((p) => {
       const mine = data.assignments
-        .filter((a) => a.person_id === p.id && a.status === 'active' && (!a.end_date || a.end_date >= today))
+        .filter((a) => a.person_id === p.id && a.status === 'active' && !closed.has(a.project_id) && (!a.end_date || a.end_date >= today))
         .sort((a, b) => b.allocation_pct - a.allocation_pct);
       return { p, mine, load: personLoad(data, p.id, today), cap: p.capacity_pct ?? 100 };
     }).sort((a, b) => b.load - a.load || personName(a.p).localeCompare(personName(b.p)));
