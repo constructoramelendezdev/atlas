@@ -200,6 +200,7 @@ export default function Sidebar() {
           <Item href="/capacidad" label="Equipo" active={at('/capacidad', 'vista', null)} />
           <Item href="/capacidad?vista=over" label="Sobre su capacidad" active={at('/capacidad', 'vista', 'over')} />
           <Item href="/capacidad?vista=free" label="Sin asignación" active={at('/capacidad', 'vista', 'free')} />
+          <Item href="/capacidad?vista=pronostico" label="Pronóstico" active={at('/capacidad', 'vista', 'pronostico')} />
           <Item href="/capacidad?vista=historial" label="Historial semanal" active={at('/capacidad', 'vista', 'historial')} />
         </Section>
 

@@ -7,8 +7,9 @@ import { fmtDate, personLoad, closedProjects, personName, todayIso, useLookups, 
 import { Avatar, Empty, FilterChips, Icon } from '@/components/pm/ui';
 import { Select } from '@/components/pm/Select';
 import { DateField } from '@/components/pm/DateField';
+import { Forecast } from '@/components/pm/Forecast';
 
-type View = 'all' | 'over' | 'free' | 'historial';
+type View = 'all' | 'over' | 'free' | 'pronostico' | 'historial';
 const SCALE = 150; // la barra va de 0 a 150 %; la línea marca el 100 %
 const SHADES = ['#1A1A19', '#4B4A46', '#77766F', '#A2A19B', '#C9C8C2'];
 
@@ -22,7 +23,7 @@ function Capacity() {
   const L = useLookups();
   const router = useRouter();
   const vista = useSearchParams().get('vista');
-  const view: View = (['over', 'free', 'historial'] as View[]).includes(vista as View) ? (vista as View) : 'all';
+  const view: View = (['over', 'free', 'pronostico', 'historial'] as View[]).includes(vista as View) ? (vista as View) : 'all';
   const setView = (v: View) => router.push(v === 'all' ? '/capacidad' : `/capacidad?vista=${v}`);
   const [open, setOpen] = useState<string | null>(null);
   const today = todayIso();
@@ -40,7 +41,7 @@ function Capacity() {
 
   if (!data) return null;
   const counts = { all: rows.length, over: rows.filter((r) => r.load > r.cap).length, free: rows.filter((r) => r.load === 0).length, historial: new Set(data.snapshots.map((x) => x.week_start)).size };
-  const visible = rows.filter((r) => view === 'all' || view === 'historial' || (view === 'over' ? r.load > r.cap : r.load === 0));
+  const visible = rows.filter((r) => view === 'all' || view === 'historial' || view === 'pronostico' || (view === 'over' ? r.load > r.cap : r.load === 0));
   const projName = (id: string) => data.projects.find((p) => p.id === id)?.name || 'Proyecto eliminado';
   const avg = rows.length ? Math.round(rows.reduce((a, r) => a + r.load, 0) / rows.length) : 0;
 
@@ -61,15 +62,16 @@ function Capacity() {
           { key: 'all', label: 'Todo el equipo', count: counts.all },
           { key: 'over', label: 'Sobre su capacidad', count: counts.over, dot: 'var(--red)' },
           { key: 'free', label: 'Sin asignación', count: counts.free, dot: 'var(--ink-3)' },
+          { key: 'pronostico', label: 'Pronóstico' },
           { key: 'historial', label: 'Historial semanal', count: counts.historial },
         ]} />
         <span style={{ marginLeft: 'auto', color: 'var(--ink-3)', fontSize: 12.5 }}>Promedio del equipo {avg} % · escala 0–{SCALE} %</span>
       </header>
       <div className="pm-page">
-        <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--line)', background: '#FAFAF8', color: 'var(--ink-2)', fontSize: 12.5 }}>
+        {view !== 'pronostico' && <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--line)', background: '#FAFAF8', color: 'var(--ink-2)', fontSize: 12.5 }}>
           La dedicación es la que declara cada persona por proyecto. Más adelante se comparará con la carga estándar: la duración ideal de cada tarea por los factores de complejidad y segmento del proyecto.
-        </div>
-        {view === 'historial' ? <History /> : !visible.length ? <Empty title="Nadie en este filtro" /> : (
+        </div>}
+        {view === 'pronostico' ? <Forecast /> : view === 'historial' ? <History /> : !visible.length ? <Empty title="Nadie en este filtro" /> : (
           <div role="table" aria-label="Capacidad por persona" style={{ minWidth: 820 }}>
             <div role="row" style={{ display: 'grid', gridTemplateColumns: '260px minmax(300px,1fr) 70px 280px', gap: 16, alignItems: 'center', height: 32, padding: '0 20px', fontSize: 11.5, color: 'var(--ink-3)', borderBottom: '1px solid var(--grid-line)' }}>
               <span role="columnheader">Persona</span><span role="columnheader">Dedicación por proyecto</span><span role="columnheader" style={{ textAlign: 'right' }}>Total</span><span role="columnheader">Mayor dedicación</span>
