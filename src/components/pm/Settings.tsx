@@ -224,7 +224,7 @@ export function PeopleSettings() {
   const admins = data.people.filter((p) => data.members.get(p.id)?.role === 'admin' && data.members.get(p.id)?.is_active).length;
 
   return (
-    <div className="pm-settings" style={{ maxWidth: 1100 }}>
+    <div className="pm-settings" style={{ maxWidth: 1320 }}>
       {!admin && <ReadOnly />}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <input className="pm-input" style={{ maxWidth: 280 }} placeholder="Buscar persona o correo" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar" />
@@ -233,8 +233,8 @@ export function PeopleSettings() {
       </div>
       <div className="pm-table-wrap" style={{ border: '1px solid var(--grid-line)', borderRadius: 8 }}>
         <table className="pm-table" style={{ width: '100%' }}>
-          <colgroup><col style={{ width: '30%' }} /><col style={{ width: '20%' }} /><col style={{ width: '18%' }} /><col style={{ width: 110 }} /><col style={{ width: 120 }} /><col style={{ width: 90 }} /></colgroup>
-          <thead><tr><th><div className="cell">Persona</div></th><th><div className="cell">Rol</div></th><th><div className="cell">Acceso</div></th><th><div className="cell">Capacidad</div></th><th><div className="cell">Cuenta</div></th><th><div className="cell">Activo</div></th></tr></thead>
+          <colgroup><col style={{ width: '24%' }} /><col style={{ width: '25%' }} /><col style={{ width: '16%' }} /><col style={{ width: '14%' }} /><col style={{ width: 100 }} /><col style={{ width: 120 }} /><col style={{ width: 70 }} /></colgroup>
+          <thead><tr><th><div className="cell">Persona</div></th><th><div className="cell">Correo</div></th><th><div className="cell">Rol</div></th><th><div className="cell">Acceso</div></th><th><div className="cell">Capacidad</div></th><th><div className="cell">Cuenta</div></th><th><div className="cell">Activo</div></th></tr></thead>
           <tbody>
             {people.map((p) => {
               const m = data.members.get(p.id);
@@ -243,13 +243,13 @@ export function PeopleSettings() {
                 <tr key={p.id} style={{ opacity: p.active ? 1 : 0.55 }}>
                   <td><div className="cell">
                     <Avatar name={personName(p)} id={p.id} color={p.color} />
-                    <span style={{ minWidth: 0 }}>
-                      <input className="pm-ghost-input" defaultValue={p.full_name} key={p.full_name} disabled={!admin} aria-label="Nombre"
-                        onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== p.full_name) void updP(p.id, { full_name: v }); }} />
-                      <input className="pm-ghost-input" type="email" style={{ fontSize: 11.5, color: 'var(--ink-3)', height: 22, padding: '0 6px' }} defaultValue={p.email || ''} key={p.email || ''}
-                        placeholder="agregar correo…" disabled={!admin} aria-label={`Correo de ${personName(p)}`}
-                        onBlur={(e) => { const v = e.target.value.trim().toLowerCase() || null; if (v !== (p.email || null)) void updP(p.id, { email: v }); }} />
-                    </span>
+                    <input className="pm-ghost-input" style={{ flex: 1, minWidth: 0 }} defaultValue={p.full_name} key={p.full_name} disabled={!admin} aria-label="Nombre"
+                      onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== p.full_name) void updP(p.id, { full_name: v }); }} />
+                  </div></td>
+                  <td><div className="cell">
+                    <input className={`pm-ghost-input ${p.email ? '' : 'pm-missing'}`} type="email" style={{ flex: 1, minWidth: 0, fontSize: 12.5 }} defaultValue={p.email || ''} key={`${p.id}-${p.email || ''}`}
+                      placeholder="Agregar correo…" disabled={!admin} aria-label={`Correo de ${personName(p)}`}
+                      onBlur={(e) => { const v = e.target.value.trim().toLowerCase() || null; if (v !== (p.email || null)) void updP(p.id, { email: v }); }} />
                   </div></td>
                   <td><div className="cell"><Select variant="inline" size="sm" disabled={!admin} value={p.role_id || ''} ariaLabel={`Rol de ${personName(p)}`} options={roleOpts} onChange={(v) => void updP(p.id, { role_id: v || null })} /></div></td>
                   <td><div className="cell">
