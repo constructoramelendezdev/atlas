@@ -137,7 +137,7 @@ textarea.pm-input{height:auto;padding:8px 9px;resize:vertical;line-height:1.5}
 .pm-row.is-selected{background:var(--selected)}
 
 /* ---------- panel lateral ---------- */
-.pm-panel{flex:1 1 360px;max-width:420px;border-left:1px solid var(--line);overflow-y:auto;background:var(--surface)}
+.pm-panel{flex:1 1 360px;max-width:420px;border-left:1px solid var(--line);overflow-y:auto;background:var(--surface);height:100%;overscroll-behavior:contain}
 .pm-props{display:grid;grid-template-columns:118px minmax(0,1fr);row-gap:4px;column-gap:10px;align-items:center}
 .pm-props dt{color:var(--ink-3);font-size:12.5px}
 .pm-props dd{margin:0;min-width:0}
@@ -166,7 +166,7 @@ textarea.pm-input{height:auto;padding:8px 9px;resize:vertical;line-height:1.5}
   .pm-side{position:fixed;z-index:50;height:100vh}
   .pm-side:not(.is-collapsed){box-shadow:var(--shadow-overlay)}
   .pm-main{margin-left:56px}
-  .pm-panel{max-width:none;border-left:0;border-top:1px solid var(--line)}
+  .pm-panel{max-width:none;border-left:0;border-top:1px solid var(--line);height:auto}
 }
 
 /* ---------- ajustes de chips (el borde no se recorta) ---------- */
@@ -607,3 +607,30 @@ thead .pm-fc-person{z-index:3;color:var(--ink-3)}
 @media (max-width:900px){.pm-fc-detail-b{grid-template-columns:1fr}}
 .pm-ghost-input.pm-missing{background:#FFF8EA;border-color:#F1DDB0}
 .pm-ghost-input.pm-missing::placeholder{color:#9A6B00}
+
+/* ---- Panel de tarea: fechas, planos, adjuntos ---- */
+.pm-fixed-date{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;font-size:12px;color:var(--ink-2);background:var(--field);border-radius:6px}
+.pm-fixed-date svg{color:var(--ink-3);flex:none}
+.pm-reprog{margin-top:10px;padding-top:8px;border-top:1px solid var(--grid-line);font-size:12px}
+.pm-reprog-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pm-reprog-h span{color:var(--ink-3)}
+.pm-reprog-h span.is-moved{color:var(--ink);font-weight:500}
+.pm-reprog-h .pm-textbtn{margin-left:auto}
+.pm-reprog-list{display:grid;gap:4px;margin-top:6px;padding-left:10px;border-left:2px solid var(--line)}
+.pm-reprog-list div{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pm-reprog-list .dim{color:var(--ink-3)}
+.pm-sheets-bar{position:relative;margin-top:10px;height:20px;border-radius:5px;background:#F9D7D3;overflow:hidden}
+.pm-sheets-bar i{position:absolute;inset:0 auto 0 0;background:#DCEBDF}
+.pm-sheets-bar span{position:relative;display:block;text-align:center;font-size:11px;line-height:20px;color:var(--ink-2);font-weight:500}
+.pm-att{display:grid;gap:6px}
+.pm-att.is-drag{outline:2px dashed var(--blue);outline-offset:-2px;background:#F3F7FE}
+.pm-att-h{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--ink-3)}
+.pm-att-h .pm-btn{height:24px;font-size:12px;gap:4px;padding:0 8px;display:inline-flex;align-items:center}
+.pm-att-link{display:grid;gap:6px}
+.pm-att-note{font-size:12px;color:var(--ink-3);line-height:1.45}
+.pm-att-row{display:flex;align-items:center;gap:8px;min-width:0}
+.pm-att-ic{width:30px;height:30px;border-radius:6px;background:var(--field);color:var(--ink-2);font-size:9px;font-weight:700;display:grid;place-items:center;flex:none;letter-spacing:.02em}
+.pm-att-ic.link{background:#EEF3FC;color:var(--blue)}
+.pm-att-name{flex:1;min-width:0;border:0;background:none;padding:0;text-align:left;display:grid;cursor:pointer;font-size:12.5px;color:var(--ink)}
+.pm-att-name:hover .truncate{text-decoration:underline}
+.pm-att-name small{font-size:11px;color:var(--ink-3)}

@@ -70,6 +70,7 @@ export function Comments({ itemId, compact }: { itemId: string; compact?: boolea
   const { sb, data, toast } = usePm();
   const L = useLookups();
   const [list, setList] = useState<Comment[] | null>(null);
+  const [all, setAll] = useState(false);
   const load = useCallback(async () => {
     if (!sb) return;
     const r = await sb.schema('pm').from('work_item_comments').select('id,author_id,body,created_at,edited_at').eq('work_item_id', itemId).is('deleted_at', null).order('created_at');
@@ -86,7 +87,10 @@ export function Comments({ itemId, compact }: { itemId: string; compact?: boolea
     <div className="pm-comments">
       {list === null && <div style={{ color: 'var(--ink-3)', fontSize: 12.5 }}>Cargando…</div>}
       {list?.length === 0 && !compact && <div style={{ color: 'var(--ink-3)', fontSize: 12.5 }}>Sin comentarios todavía. Usa @ para mencionar a alguien: le llega a su Bandeja.</div>}
-      {list?.map((c) => {
+      {list && list.length > 5 && !all && (
+        <button type="button" className="pm-textbtn" style={{ justifySelf: 'start' }} onClick={() => setAll(true)}>Ver {list.length - 5} comentario{list.length - 5 === 1 ? '' : 's'} anterior{list.length - 5 === 1 ? '' : 'es'}</button>
+      )}
+      {(all ? list : list?.slice(-5))?.map((c) => {
         const p = L.person.get(c.author_id || '');
         return (
           <div key={c.id} className="pm-comment">
@@ -111,6 +115,8 @@ export function Composer({ itemId, onPosted, placeholder = 'Escribe un comentari
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState<{ start: number; term: string } | null>(null);
   const [hi, setHi] = useState(0);
+  // Las menciones se ven como «@Nombre» al escribir; al enviar se guardan con su id.
+  const [picked, setPicked] = useState<{ name: string; id: string }[]>([]);
   const ta = useRef<HTMLTextAreaElement>(null);
   const caret = useRef<number | null>(null);
   // Tras insertar una mención, el cursor queda justo después de ella.
@@ -127,18 +133,23 @@ export function Composer({ itemId, onPosted, placeholder = 'Escribe un comentari
   const pick = (id: string) => {
     const p = people.find((x) => x.id === id); if (!p || !q) return;
     const pos = ta.current?.selectionStart ?? text.length;
-    const token = `@[${personName(p)}](person:${p.id}) `;
+    const token = `@${personName(p)} `;
+    setPicked((x) => (x.some((y) => y.id === p.id) ? x : [...x, { name: personName(p), id: p.id }]));
     const next = text.slice(0, q.start) + token + text.slice(pos);
     caret.current = q.start + token.length;
     setText(next); setQ(null);
   };
   const send = async () => {
-    const body = text.trim(); if (!body || !data.me) return;
+    let body = text.trim(); if (!body || !data.me) return;
+    // nombres más largos primero para no cortar «@Ana María» con «@Ana»
+    [...picked].sort((a, b) => b.name.length - a.name.length).forEach((m) => {
+      body = body.split(`@${m.name}`).join(`@[${m.name}](person:${m.id})`);
+    });
     setBusy(true);
     const { data: row, error } = await sb.schema('pm').from('work_item_comments').insert({ work_item_id: itemId, author_id: data.me.id, body }).select('id,author_id,body,created_at,edited_at').single();
     setBusy(false);
     if (error) { toast(`No se pudo comentar: ${error.message}`); return; }
-    setText(''); onPosted?.(row as Comment); void refreshNotifications();
+    setText(''); setPicked([]); onPosted?.(row as Comment); void refreshNotifications();
   };
   // Mientras se escribe, las menciones se ven como @Nombre; el texto real conserva el id.
   return (
@@ -164,7 +175,7 @@ export function Composer({ itemId, onPosted, placeholder = 'Escribe un comentari
         </div>
       )}
       <div className="pm-composer-f">
-        <span>{text.includes('](person:') ? `Mencionas a ${[...text.matchAll(MENTION)].map((m) => m[1]).join(', ')}` : 'Ctrl+Enter para enviar'}</span>
+        <span>{(() => { const on = picked.filter((m) => text.includes(`@${m.name}`)); return on.length ? `Mencionas a ${on.map((m) => m.name).join(', ')} · le llega a su Bandeja` : 'Ctrl+Enter para enviar'; })()}</span>
         <button type="button" className="pm-btn primary" disabled={busy || !text.trim()} onClick={() => void send()}>{busy ? 'Enviando…' : 'Comentar'}</button>
       </div>
     </div>
@@ -255,6 +266,7 @@ export function History({ itemId }: { itemId: string }) {
   const L = useLookups();
   const [rows, setRows] = useState<ActivityRow[] | null>(null);
   const [showSystem, setShowSystem] = useState(false);
+  const [limit, setLimit] = useState(12);
   useEffect(() => {
     if (!sb) return;
     void sb.schema('pm').from('activity').select('id,entity,entity_id,project_id,action,actor_id,source,changes,created_at')
@@ -267,7 +279,8 @@ export function History({ itemId }: { itemId: string }) {
   return (
     <div className="pm-feed">
       {rows === null && <div style={{ color: 'var(--ink-3)', fontSize: 12.5 }}>Cargando…</div>}
-      {lines.map(({ a, d }) => <FeedLine key={a.id} a={a} d={d!} />)}
+      {lines.slice(0, limit).map(({ a, d }) => <FeedLine key={a.id} a={a} d={d!} />)}
+      {lines.length > limit && <button type="button" className="pm-textbtn" onClick={() => setLimit(limit + 30)}>Ver {Math.min(30, lines.length - limit)} cambios más</button>}
       {rows && !lines.length && <div style={{ color: 'var(--ink-3)', fontSize: 12.5 }}>Sin cambios registrados.</div>}
       {hidden > 0 && <button type="button" className="pm-textbtn" onClick={() => setShowSystem(!showSystem)}>{showSystem ? 'Ocultar' : 'Mostrar'} {hidden} ajustes automáticos (roll-up de fechas)</button>}
     </div>
