@@ -242,7 +242,9 @@ interface Ctx {
    * que se cargó (columna updated_at). Si hubo cambio ajeno, no escribe,
    * recarga y avisa. Después refresca las fechas del proyecto (roll-up).
    */
-  saveRow: (table: 'work_items' | 'projects' | 'modules', id: string, patch: Record<string, unknown>, errorLabel: string) => Promise<boolean>;
+  saveRow: (table: 'work_items' | 'projects' | 'modules', id: string, patch: Record<string, unknown>, errorLabel: string, opts?: { undo?: boolean }) => Promise<boolean>;
+  /** Deshace la última acción (Ctrl+Z). */
+  undo: () => void;
   /** Llama una función RPC; si falla por conflicto (40001) recarga y avisa. */
   rpc: (fn: string, args: Record<string, unknown>, errorLabel: string) => Promise<{ ok: boolean; data: any }>;
   /** Vuelve a leer fechas, updated_at y variación de los ítems de un proyecto (tras roll-ups de la base). */
@@ -254,6 +256,12 @@ interface Ctx {
   /** Marca notificaciones como leídas (true) o no leídas (false). */
   markRead: (ids: string[], read: boolean) => Promise<void>;
 }
+
+const FIELD_NAME: Record<string, string> = {
+  name: 'nombre', description: 'descripción', state_id: 'estado', priority: 'prioridad', start_date: 'inicio', target_date: 'fin vigente',
+  actual_end: 'entrega real', module_id: 'etapa', progress: 'avance', sheets_delivered: 'planos entregados', sheets_changed: 'planos con cambios',
+  lead_id: 'líder', segment_id: 'segmento', project_type_id: 'tipo', complexity_level: 'complejidad', macroproject_id: 'macroproyecto', identifier: 'prefijo',
+};
 
 const PmContext = createContext<Ctx | null>(null);
 
@@ -268,9 +276,19 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
   const seq = useRef(1);
 
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  // Pila de deshacer (Ctrl+Z): toda acción con «Deshacer» en su aviso y cada
+  // cambio de campo guardado con saveRow. Se vacía al recargar la página.
+  const undoStack = useRef<{ label: string; run: () => void }[]>([]);
   const toast = useCallback((msg: string, undo?: () => void) => {
     const id = seq.current++;
-    setToasts((t) => [...t.slice(-2), { id, msg, undo }]);
+    let wrapped: (() => void) | undefined;
+    if (undo) {
+      const entry = { label: msg, run: () => undo() };
+      undoStack.current = [...undoStack.current.slice(-29), entry];
+      // si se deshace desde el botón del aviso, sale de la pila
+      wrapped = () => { undoStack.current = undoStack.current.filter((x) => x !== entry); undo(); };
+    }
+    setToasts((t) => [...t.slice(-2), { id, msg, undo: wrapped }]);
     window.setTimeout(() => dismiss(id), 7000);
   }, [dismiss]);
 
@@ -336,7 +354,7 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     void reload();
   }, [toast, reload]);
 
-  const saveRow = useCallback<Ctx['saveRow']>(async (table, id, patch, label) => {
+  const saveRow = useCallback<Ctx['saveRow']>(async (table, id, patch, label, opts) => {
     if (!sb) return false;
     const d = dataRef.current;
     const list: any[] = table === 'work_items' ? d?.items || [] : table === 'projects' ? d?.projects || [] : d?.modules || [];
@@ -356,8 +374,39 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     setData((cur) => (cur ? { ...cur, [key]: (cur as any)[key].map((x: any) => (x.id === id ? { ...x, updated_at: stamp } : x)) } as PmData : cur));
     const projectId = table === 'projects' ? id : row?.project_id;
     if (projectId && table !== 'projects') void refreshProject(projectId);
+    if (row && opts?.undo !== false) {
+      const prev = Object.fromEntries(Object.keys(patch).map((k) => [k, row[k] ?? null]));
+      const what = Object.keys(patch).map((k) => FIELD_NAME[k] || k).join(', ');
+      const name = row.name ? `«${String(row.name).slice(0, 40)}»` : '';
+      undoStack.current = [...undoStack.current.slice(-29), {
+        label: `${what} de ${name || (table === 'projects' ? 'el proyecto' : table === 'modules' ? 'la etapa' : 'el ítem')}`,
+        run: () => { void saveRowRef.current?.(table, id, prev, 'No se pudo deshacer', { undo: false }); },
+      }];
+    }
     return true;
   }, [sb, toast, reload, conflict, refreshProject]);
+  const saveRowRef = useRef<Ctx['saveRow'] | null>(null);
+  saveRowRef.current = saveRow;
+
+  const undo = useCallback(() => {
+    const last = undoStack.current[undoStack.current.length - 1];
+    if (!last) { toast('No hay nada que deshacer en esta sesión.'); return; }
+    undoStack.current = undoStack.current.slice(0, -1);
+    last.run();
+    toast(`Deshecho: ${last.label}`);
+  }, [toast]);
+
+  // Ctrl+Z / Cmd+Z fuera de campos de texto. Si la pantalla tiene su propio deshacer
+  // (editor de plantillas, tablero en edición) y lo usa, este no actúa.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+      if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) return;
+      window.setTimeout(() => { if (!e.defaultPrevented) undo(); }, 0);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undo]);
 
   const rpc = useCallback<Ctx['rpc']>(async (fn, args, label) => {
     if (!sb) return { ok: false, data: null };
@@ -403,8 +452,8 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(t);
   }, [refreshNotifications]);
 
-  const value = useMemo(() => ({ data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject, toggleFavorite, refreshNotifications, markRead }),
-    [data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject, toggleFavorite, refreshNotifications, markRead]);
+  const value = useMemo(() => ({ data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject, toggleFavorite, refreshNotifications, markRead, undo }),
+    [data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject, toggleFavorite, refreshNotifications, markRead, undo]);
   return <PmContext.Provider value={value}>{children}</PmContext.Provider>;
 }
 

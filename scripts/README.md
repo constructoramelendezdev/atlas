@@ -27,6 +27,7 @@ Córrelos **en este orden**, uno por uno:
 | 3 | `03_tableros_de_proyecto.sql` | Unifica los tableros propios de cada proyecto | Filas `project / false` (la plantilla) y `project / true` (los propios) | Sí, se revierte a mano |
 | 4 | `04_permisos_anonimos.sql` | Quita permisos de funciones a visitantes sin sesión | `funciones_pm_para_anon = 0` | Sí |
 | 5 | `05_limpieza.sql` | Quita columnas y ajustes que ya no se usan | Solo queda la clave `allowed_email_domains` | Solo desde el respaldo |
+| 7 | `07_limpiar_restos_v1.sql` | Borra las líneas base migradas de la v1 y vacía la papelera (ítems, etapas y proyectos eliminados) | Ceros en líneas base v1, ítems y proyectos en papelera | Solo desde el respaldo |
 
 Antes de correr el **2**, prueba que puedes registrar e iniciar sesión con una cuenta nueva del dominio. Repite la prueba al terminar.
 
