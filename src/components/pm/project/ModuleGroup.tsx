@@ -199,7 +199,7 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
                     </>
                   ) : (
                     <>
-                      <VarianceTag v={v} done={done} hasPlan={!!data.deliverables.get(w.id)?.committed_due} />
+                      <VarianceTag v={v} done={done} hasPlan={!!w.original_target} />
                       <button type="button" className="pm-icon-btn pm-row-add" style={{ width: 24, height: 24 }} aria-label="Agregar subtarea" title="Agregar subtarea"
                         onClick={(e) => { e.stopPropagation(); setClosedEpics((x) => { const n = new Set(x); n.delete(w.id); return n; }); startAdd(w.id, 'task'); }}><Icon d="M8 3.5v9M3.5 8h9" size={13} /></button>
                     </>

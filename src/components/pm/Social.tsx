@@ -189,13 +189,13 @@ export interface ActivityRow { id: number; entity: string; entity_id: string; pr
 export type ActKind = 'status' | 'dates' | 'comment' | 'assign' | 'structure' | 'other';
 
 const NOISE = new Set(['sort_order', 'updated_at', 'updated_by', 'sequence_id', 'standard_workdays', 'created_at', 'created_by', 'search', 'fts',
-  'type_id', 'last_sequence', 'template_version_id', 'template_item_id', 'workspace_id', 'project_id', 'id', 'deleted_by', 'iteration', 'repeats_id']);
+  'type_id', 'last_sequence', 'template_version_id', 'template_item_id', 'workspace_id', 'project_id', 'id', 'deleted_by', 'iteration', 'repeats_id', 'target_changes', 'recommits']);
 const FIELD: Record<string, string> = {
   name: 'nombre', description: 'descripción', priority: 'prioridad', progress: 'avance', start_date: 'inicio', target_date: 'fecha vigente',
   actual_start: 'inicio real', actual_end: 'entrega real', duration_workdays: 'duración', module_id: 'etapa', parent_id: 'capítulo', class: 'tipo',
   lead_id: 'líder', complexity_level: 'complejidad', segment_id: 'segmento', project_type_id: 'tipo de proyecto', identifier: 'prefijo', macroproject_id: 'macroproyecto',
   allocation_pct: 'dedicación', end_date: 'fin', status: 'estado', notes: 'nota', capacity_pct: 'capacidad', color: 'color',
-  duration_factor: 'factor de duración', committed_due: 'fecha planillada', sheets_planned: 'planos planeados', sheets_delivered: 'planos entregados', sheets_changed: 'planos con cambios',
+  duration_factor: 'factor de duración', committed_due: 'fecha planillada', original_target: 'fin original', sheets_planned: 'planos planeados', sheets_delivered: 'planos entregados', sheets_changed: 'planos con cambios',
 };
 const isDate = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
@@ -249,7 +249,7 @@ export function describe(a: ActivityRow, d: PmData, L: ReturnType<typeof useLook
   if (!keys.length) return null;
   if ('deleted_at' in ch) return { kind: 'structure', system, text: ch.deleted_at[1] ? <>eliminó {what || 'el ítem'}</> : <>restauró {what || 'el ítem'}</> };
   if ('state_id' in ch) return { kind: 'status', system, text: <>cambió el estado de <b>{val('state_id', ch.state_id[0])}</b> a <b>{val('state_id', ch.state_id[1])}</b></> };
-  const dateKeys = keys.filter((k) => ['start_date', 'target_date', 'actual_start', 'actual_end', 'duration_workdays', 'committed_due'].includes(k));
+  const dateKeys = keys.filter((k) => ['start_date', 'target_date', 'actual_start', 'actual_end', 'duration_workdays', 'committed_due', 'original_target'].includes(k));
   if (dateKeys.length === keys.length) {
     return { kind: 'dates', system, text: <>{dateKeys.map((k, i) => <span key={k}>{i ? ' · ' : ''}{FIELD[k]} {val(k, ch[k][0])} → <b>{val(k, ch[k][1])}</b></span>)}</> };
   }
