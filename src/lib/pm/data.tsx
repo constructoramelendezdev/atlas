@@ -35,6 +35,7 @@ export interface WorkItem {
   id: string; project_id: string; module_id: string | null; parent_id: string | null; sequence_id: number;
   class: ItemClass; name: string; description: string | null; state_id: string; priority: Priority;
   start_date: string | null; target_date: string | null; actual_start: string | null; actual_end: string | null; progress: number;
+  sheets_delivered: number | null; sheets_changed: number | null; original_target: string | null; target_changes: number;
   sort_order: number; created_at: string; updated_at: string; standard_workdays: number | null; duration_workdays: number | null;
 }
 export interface Deliverable { work_item_id: string; committed_due: string | null; sheets_planned: number | null; sheets_delivered: number | null; sheets_changed: number | null }
@@ -151,7 +152,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
       all<Project>((a, b) => pm.from('projects').select('id,identifier,code,name,description,macroproject_id,project_type_id,segment_id,complexity_level,complexity_note,state_id,priority,lead_id,start_date,target_date,created_at,updated_at')
         .eq('workspace_id', wsId).is('deleted_at', null).order('name').order('id').range(a, b), 'proyectos', truncated),
       all<Module>((a, b) => pm.from('modules').select('id,project_id,module_type_id,iteration,name,state_id,lead_id,start_date,target_date,actual_start,actual_end,sort_order,duration_factor,updated_at').is('deleted_at', null).order('id').range(a, b), 'etapas', truncated),
-      all<WorkItem>((a, b) => pm.from('work_items').select('id,project_id,module_id,parent_id,sequence_id,class,name,description,state_id,priority,start_date,target_date,actual_start,actual_end,progress,sort_order,created_at,updated_at,standard_workdays,duration_workdays')
+      all<WorkItem>((a, b) => pm.from('work_items').select('id,project_id,module_id,parent_id,sequence_id,class,name,description,state_id,priority,start_date,target_date,actual_start,actual_end,progress,sheets_delivered,sheets_changed,original_target,target_changes,sort_order,created_at,updated_at,standard_workdays,duration_workdays')
         .is('deleted_at', null).order('id').range(a, b), 'ítems', truncated),
       all<Deliverable>((a, b) => pm.from('deliverable_details').select('work_item_id,committed_due,sheets_planned,sheets_delivered,sheets_changed').order('work_item_id').range(a, b), 'entregables', truncated),
       all((a, b) => pm.from('work_item_assignees').select('work_item_id,person_id,kind').order('work_item_id').order('person_id').range(a, b), 'asignados', truncated),
@@ -312,7 +313,7 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     if (!sb) return;
     const pm = sb.schema('pm');
     const [{ data: its }, { data: mods }, { data: sch }] = await Promise.all([
-      pm.from('work_items').select('id,start_date,target_date,actual_start,actual_end,updated_at,duration_workdays').eq('project_id', projectId).is('deleted_at', null),
+      pm.from('work_items').select('id,start_date,target_date,actual_start,actual_end,updated_at,duration_workdays,original_target,target_changes').eq('project_id', projectId).is('deleted_at', null),
       pm.from('modules').select('id,start_date,target_date,actual_start,actual_end,updated_at').eq('project_id', projectId).is('deleted_at', null),
       pm.from('v_item_schedule').select('work_item_id,planned,duration_wd,variance_wd,late_wd').in('work_item_id', (dataRef.current?.items || []).filter((w) => w.project_id === projectId).map((w) => w.id)),
     ]);

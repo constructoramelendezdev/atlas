@@ -6,7 +6,8 @@ import { CLASS_LABEL, variance, type Lk, type Pm } from './shared';
 import { Select } from '../Select';
 import { DateField } from '../DateField';
 import { Comments, FavStar, History } from '../Social';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Attachments } from './Attachments';
 
 // ---------------------------------------------------------------------------
 export function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkItem; project: Project; modules: Module[]; pmc: Pm; L: Lk; onClose: () => void }) {
@@ -138,13 +139,20 @@ export function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkIte
           <span>Inicio</span>
           <DateField size="sm" className="pm-sel-block" value={w.start_date} ariaLabel="Inicio"
             onChange={(v2) => { if (v2 !== w.start_date) void upd({ start_date: v2 }); }} />
-          <span>Vigente</span>
-          <DateField size="sm" className="pm-sel-block" value={w.target_date} ariaLabel="Vigente"
+          {w.class !== 'epic' && (<>
+            <span title="Primera fecha de fin comprometida. No cambia al reprogramar.">Fin original</span>
+            <span className="pm-fixed-date" title="Primera fecha de fin comprometida. No cambia al reprogramar.">
+              <Icon size={12} d="M5 7V5a3 3 0 0 1 6 0v2M4 7h8v6H4z" />{w.original_target ? fmtDate(w.original_target, true) : 'se fija al poner el fin'}
+            </span>
+          </>)}
+          <span>Fin vigente</span>
+          <DateField size="sm" className="pm-sel-block" value={w.target_date} ariaLabel="Fin vigente"
             onChange={(v2) => { if (v2 !== w.target_date) void upd({ target_date: v2 }); }} />
           <span>Entrega real</span>
           <DateField size="sm" className="pm-sel-block" value={w.actual_end} ariaLabel="Entrega real"
             onChange={(v2) => { if (v2 !== w.actual_end) void upd({ actual_end: v2 }); }} />
         </div>
+        {w.class !== 'epic' && <TargetHistory w={w} pmc={pmc} />}
         {v && (
           <>
             <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--grid-line)', display: 'flex', justifyContent: 'space-between' }}>
@@ -159,19 +167,31 @@ export function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkIte
         {done && !w.actual_end && <div style={{ fontSize: 11.5, color: 'var(--orange)', marginTop: 8 }}>Terminado sin fecha real de entrega.</div>}
       </div>
 
-      {deliv && (
+      {w.class !== 'epic' && (
         <div className="pm-card">
           <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginBottom: 8 }}>Planos</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
-            {([['sheets_planned', 'Planeados'], ['sheets_delivered', 'Entregados'], ['sheets_changed', 'Con cambios']] as const).map(([k, label]) => (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+            {([['sheets_delivered', 'Entregados'], ['sheets_changed', 'Requirieron cambios']] as const).map(([k, label]) => (
               <Field key={k} label={label}>
-                <input type="number" min={0} className="pm-input" defaultValue={deliv[k] ?? ''}
-                  onBlur={(e) => { const n = e.target.value === '' ? null : Number(e.target.value); if (n !== deliv[k]) void updDeliv({ [k]: n }); }} />
+                <input type="number" min={0} className="pm-input" defaultValue={w[k] ?? ''} key={`${k}-${w[k] ?? ''}`}
+                  onBlur={(e) => {
+                    const n = e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value)));
+                    if (n === (w[k] ?? null)) return;
+                    if (k === 'sheets_changed' && n != null && w.sheets_delivered != null && n > w.sheets_delivered) { toast('Los planos con cambios no pueden ser más que los entregados.'); e.target.value = String(w[k] ?? ''); return; }
+                    void upd({ [k]: n } as Partial<WorkItem>);
+                  }} />
               </Field>
             ))}
           </div>
+          {w.sheets_delivered ? (
+            <div className="pm-sheets-bar" title="Planos entregados sin cambios / con cambios">
+              <i style={{ width: `${100 - Math.round(((w.sheets_changed || 0) / w.sheets_delivered) * 100)}%` }} />
+              <span>{Math.round(((w.sheets_changed || 0) / w.sheets_delivered) * 100)} % requirió cambios</span>
+            </div>
+          ) : null}
         </div>
       )}
+      <Attachments w={w} />
       {mod && <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Etapa {L.moduleName(mod)} · {L.state.get(mod.state_id)?.name}</div>}
       <div>
         <div role="tablist" aria-label="Conversación e historial" className="pm-chips" style={{ marginBottom: 10 }}>
@@ -181,5 +201,48 @@ export function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkIte
         {tab === 'comments' ? <Comments itemId={w.id} /> : <History itemId={w.id} />}
       </div>
     </aside>
+  );
+}
+
+// Reprogramaciones del fin: cuántas veces se movió la fecha vigente y cuánto
+// se aleja del fin original, con el detalle (quién, cuándo, de qué fecha a cuál).
+function TargetHistory({ w, pmc }: { w: WorkItem; pmc: Pm }) {
+  const { sb, data } = pmc;
+  const [diff, setDiff] = useState<number | null>(null);
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<{ id: number; actor_id: string | null; created_at: string; from: string | null; to: string | null }[] | null>(null);
+  useEffect(() => {
+    if (!sb || !w.original_target || !w.target_date || w.original_target === w.target_date) { setDiff(0); return; }
+    void sb.schema('pm').rpc('workdays_many', { p_pairs: [{ a: w.original_target, b: w.target_date }] })
+      .then(({ data: r }) => setDiff(((r as number[]) || [])[0] ?? null));
+  }, [sb, w.original_target, w.target_date]);
+  useEffect(() => {
+    if (!open || !sb) return;
+    void sb.schema('pm').from('activity').select('id,actor_id,created_at,changes').eq('entity', 'work_item').eq('entity_id', w.id)
+      .not('changes->target_date', 'is', null).order('id', { ascending: false }).limit(50)
+      .then(({ data: r }) => setRows((r || []).map((x) => ({ id: x.id, actor_id: x.actor_id, created_at: x.created_at, from: x.changes?.target_date?.[0] ?? null, to: x.changes?.target_date?.[1] ?? null }))));
+  }, [open, sb, w.id, w.target_changes]);
+  if (!data || !w.original_target) return null;
+  const n = w.target_changes || 0;
+  return (
+    <div className="pm-reprog">
+      <div className="pm-reprog-h">
+        <span className={n ? 'is-moved' : ''}>{n === 0 ? 'Sin reprogramar' : `Reprogramada ${n} ${n === 1 ? 'vez' : 'veces'}`}</span>
+        {diff != null && diff !== 0 && <b style={{ color: diff > 0 ? 'var(--red)' : 'var(--green)' }}>{diff > 0 ? '+' : ''}{diff} d hábiles vs. original</b>}
+        {n > 0 && <button type="button" className="pm-textbtn" onClick={() => setOpen(!open)}>{open ? 'Ocultar' : 'Ver cambios'}</button>}
+      </div>
+      {open && (
+        <div className="pm-reprog-list">
+          {rows === null && <span className="dim">Cargando…</span>}
+          {rows?.map((r) => (
+            <div key={r.id}>
+              <span className="mono">{r.from ? fmtDate(r.from) : '—'} → <b>{r.to ? fmtDate(r.to) : '—'}</b></span>
+              <span className="dim">{r.actor_id ? personName(data.people.find((p) => p.id === r.actor_id)) : 'Sistema (dependencias)'} · {fmtDate(r.created_at.slice(0, 10))}</span>
+            </div>
+          ))}
+          {rows && rows.length < n && <span className="dim">{n - rows.length} cambio{n - rows.length === 1 ? '' : 's'} anterior{n - rows.length === 1 ? '' : 'es'} al registro detallado (se limpió la actividad de prueba).</span>}
+        </div>
+      )}
+    </div>
   );
 }
