@@ -49,7 +49,7 @@ export const FIELDS: Record<SourceKey, FieldDef[]> = {
     { key: 'npeople', label: 'N.° de personas', type: 'num' },
     { key: 'start', label: 'Inicio', type: 'date' },
     { key: 'target', label: 'Fecha objetivo', type: 'date' },
-    { key: 'committed', label: 'Fecha planeada', type: 'date' },
+    { key: 'committed', label: 'Fin original', type: 'date' },
     { key: 'actual', label: 'Entrega real', type: 'date' },
     { key: 'target_month', label: 'Mes objetivo', type: 'text' },
     { key: 'actual_month', label: 'Mes de entrega', type: 'text' },
@@ -184,7 +184,7 @@ export function buildRows(d: PmData, src: SourceKey, projectId?: string | null):
       const people = d.assignees.get(w.id) || [];
       const support = d.support.get(w.id) || [];
       const owner = people[0] ?? null;
-      const committed = deliv?.committed_due ?? null;
+      const committed = w.original_target ?? deliv?.committed_due ?? null;
       const plan = committed || w.target_date;
       const ontime = w.actual_end ? (plan ? (w.actual_end <= plan ? 'A tiempo' : 'Tarde') : 'Sin fecha planeada') : null;
       const sch = d.schedule.get(w.id);

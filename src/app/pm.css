@@ -634,3 +634,4 @@ thead .pm-fc-person{z-index:3;color:var(--ink-3)}
 .pm-att-name{flex:1;min-width:0;border:0;background:none;padding:0;text-align:left;display:grid;cursor:pointer;font-size:12.5px;color:var(--ink)}
 .pm-att-name:hover .truncate{text-decoration:underline}
 .pm-att-name small{font-size:11px;color:var(--ink-3)}
+.pm-fixed-date{white-space:nowrap}
