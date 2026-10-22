@@ -7,12 +7,14 @@ import { VarianceTag, variance, type ItemFilter, type Lk, type Pm } from './shar
 import { FactorModal } from './NewModule';
 import type { Ops } from './ItemOps';
 import { Select } from '../Select';
+import { canPublish, isChange, isPending } from './Releases';
 
 // ---------------------------------------------------------------------------
-export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc, L, defaultOpen, dragId, setDragId, allItems, ops, picked }: {
+export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc, L, defaultOpen, dragId, setDragId, allItems, ops, picked, onPublish }: {
   m: Module | null; project: Project; items: WorkItem[]; filter: ItemFilter; selected: string | null;
   onSelect: (id: string) => void; pmc: Pm; L: Lk; defaultOpen: boolean;
   dragId: string | null; setDragId: (id: string | null) => void; allItems: WorkItem[]; ops: Ops; picked: Set<string>;
+  onPublish?: (moduleId: string | null) => void;
 }) {
   const { data, mutate, sb, reload, toast } = pmc;
   const [open, setOpen] = useState(defaultOpen);
@@ -50,6 +52,7 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
   const span = m ? ([m.start_date, m.target_date].some(Boolean) ? `${fmtDate(m.start_date)} – ${fmtDate(m.target_date)}` : 'Sin fechas') : '';
   const leaves = items.filter((w) => w.class !== 'epic');
   const openCount = leaves.filter((w) => !isDone(w)).length;
+  const pending = leaves.filter(isPending).length;
 
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,6 +129,11 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
         )}
         <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{leaves.length ? `${openCount} abierto${openCount === 1 ? '' : 's'} de ${leaves.length}` : 'sin ítems'}</span>
         <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--ink-3)' }}>{span}</span>
+        {pending > 0 && onPublish && canPublish(data, project) && (
+          <button type="button" className="pm-btn" style={{ height: 26 }} onClick={() => onPublish(m?.id ?? null)} title="Publicar los fines de esta etapa que cambiaron o nunca se publicaron">
+            <Icon d="M8 11V3M4.5 6.5 8 3l3.5 3.5M3 13h10" size={13} /> Publicar <span className="pm-count">{pending}</span>
+          </button>
+        )}
         <span style={{ position: 'relative' }}>
           <button type="button" className="pm-btn" style={{ height: 26 }} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((x) => !x)}>
             <Icon d="M8 3.5v9M3.5 8h9" size={13} /> Agregar
@@ -199,6 +207,8 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
                     </>
                   ) : (
                     <>
+                      {w.published_version > 1 && <span className="pm-vchip" title={`Reprogramada ${w.published_version - 1} ${w.published_version === 2 ? 'vez' : 'veces'} (versiones publicadas)`}>V{w.published_version}</span>}
+                      {isPending(w) && <span className={`pm-unpub-dot ${isChange(w) ? 'is-change' : ''}`} title={isChange(w) ? `Fin vigente sin publicar (V${w.published_version}: ${fmtDate(w.published_target)})` : 'Fin aún no publicado'} />}
                       <VarianceTag v={v} done={done} hasPlan={!!w.original_target} />
                       <button type="button" className="pm-icon-btn pm-row-add" style={{ width: 24, height: 24 }} aria-label="Agregar subtarea" title="Agregar subtarea"
                         onClick={(e) => { e.stopPropagation(); setClosedEpics((x) => { const n = new Set(x); n.delete(w.id); return n; }); startAdd(w.id, 'task'); }}><Icon d="M8 3.5v9M3.5 8h9" size={13} /></button>

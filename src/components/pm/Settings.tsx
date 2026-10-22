@@ -110,6 +110,7 @@ export function GeneralSettings() {
           ))}
         </div>
       </Card>
+      <ChangeAreas admin={admin} />
       <Card title="Festivos" help={`Días no hábiles del calendario. Se muestran desde ${year - 1}.`}>
         {admin && (
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -130,6 +131,46 @@ export function GeneralSettings() {
         </div>
       </Card>
     </div>
+  );
+}
+
+// Áreas que originan cambios de fecha (se eligen al publicar una reprogramación).
+function ChangeAreas({ admin }: { admin: boolean }) {
+  const pmc = usePm();
+  const { data, sb, toast } = pmc;
+  const [name, setName] = useState('');
+  if (!data || !sb) return null;
+  const pm = sb.schema('pm');
+  const rows = data.lookups.filter((l) => l.kind === 'change_area').sort((a, b) => a.sort_order - b.sort_order);
+  const used = new Set(data.releases.map((r) => r.area_id).filter(Boolean));
+  const run = async (p: PromiseLike<{ error: { message: string } | null }>, ok: string) => {
+    const { error } = await p;
+    if (error) toast(`No se pudo guardar: ${error.message}`); else { toast(ok); void pmc.reload(); }
+  };
+  return (
+    <Card title="Áreas que originan cambios de fecha" help="Se elige una al publicar una reprogramación. Un área ya usada no se borra: se desactiva y deja de aparecer en la lista.">
+      <div style={{ display: 'grid', gap: 4, maxWidth: 520 }}>
+        {rows.map((l) => (
+          <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 8, opacity: l.active === false ? 0.5 : 1 }}>
+            <input className="pm-input" defaultValue={l.name} disabled={!admin} aria-label={`Nombre del área ${l.name}`} style={{ flex: 1 }}
+              onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== l.name) void run(pm.from('lookups').update({ name: v }).eq('id', l.id), 'Área renombrada'); }} />
+            {admin && (used.has(l.id) || l.active === false
+              ? <button type="button" className="pm-btn" onClick={() => void run(pm.from('lookups').update({ active: l.active === false }).eq('id', l.id), l.active === false ? 'Área activada' : 'Área desactivada')}>{l.active === false ? 'Activar' : 'Desactivar'}</button>
+              : <button type="button" className="pm-icon-btn" aria-label={`Quitar ${l.name}`} onClick={() => void run(pm.from('lookups').delete().eq('id', l.id), 'Área quitada')}><Icon d="M4 4l8 8M12 4l-8 8" size={12} /></button>)}
+          </div>
+        ))}
+        {!rows.length && <span style={{ color: 'var(--ink-3)', fontSize: 12.5 }}>Sin áreas.</span>}
+      </div>
+      {admin && (
+        <form style={{ display: 'flex', gap: 8 }} onSubmit={(e) => {
+          e.preventDefault(); const v = name.trim(); if (!v) return; setName('');
+          void run(pm.from('lookups').insert({ workspace_id: data.wsId, kind: 'change_area', name: v, sort_order: Math.max(0, ...rows.map((r) => Number(r.sort_order))) + 1 }), 'Área agregada');
+        }}>
+          <input className="pm-input" style={{ maxWidth: 280 }} placeholder="Nueva área" value={name} onChange={(e) => setName(e.target.value)} aria-label="Nueva área" />
+          <button type="submit" className="pm-btn" disabled={!name.trim()}>Agregar</button>
+        </form>
+      )}
+    </Card>
   );
 }
 

@@ -1,23 +1,21 @@
 'use client';
 
 import { DONE, fmtDate, personName, todayIso, type Module, type Priority, type Project, type WorkItem } from '@/lib/pm/data';
-import { Avatar, Field, Icon, Modal, PRIORITY_LABEL, PriorityIcon, StateIcon } from '@/components/pm/ui';
+import { Avatar, Field, Icon, PRIORITY_LABEL, PriorityIcon, StateIcon } from '@/components/pm/ui';
 import { CLASS_LABEL, variance, type Lk, type Pm } from './shared';
 import { Select } from '../Select';
 import { DateField } from '../DateField';
 import { Comments, FavStar, History } from '../Social';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Attachments } from './Attachments';
+import { ItemVersions } from './Releases';
 
 // ---------------------------------------------------------------------------
-export function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkItem; project: Project; modules: Module[]; pmc: Pm; L: Lk; onClose: () => void }) {
+export function ItemPanel({ w, project, modules, items, pmc, L, onClose }: { w: WorkItem; project: Project; modules: Module[]; items: WorkItem[]; pmc: Pm; L: Lk; onClose: () => void }) {
   const { data, mutate, toast } = pmc;
   const [tab, setTab] = useState<'comments' | 'history'>('comments');
-  const [recommit, setRecommit] = useState(false);
   if (!data) return null;
   const mod = modules.find((m) => m.id === w.module_id);
-  const myRole = data.members.get(data.me?.id || '')?.role;
-  const canRecommit = myRole === 'admin' || project.lead_id === data.me?.id;
   const done = DONE.includes(L.groupOf(w.state_id));
   const v = variance(data, w, done);
   const assignee = (data.assignees.get(w.id) || [])[0] || '';
@@ -130,29 +128,25 @@ export function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkIte
           <span>Inicio</span>
           <DateField size="sm" className="pm-sel-block" value={w.start_date} ariaLabel="Inicio"
             onChange={(v2) => { if (v2 !== w.start_date) void upd({ start_date: v2 }); }} />
-          {w.class !== 'epic' && (<>
-            <span title="Fecha de fin comprometida (en entregables, la planillada). No cambia al reprogramar." style={{ lineHeight: 1.2 }}>
-              Fin original
-              {w.original_target && canRecommit && (
-                <button type="button" className="pm-textbtn" style={{ display: 'block', fontSize: 11 }} onClick={() => setRecommit(true)} title="Cambiar el compromiso (queda registrado con el motivo)">Recomprometer</button>
-              )}
-            </span>
-            <span className="pm-fixed-date" title="Fecha de fin comprometida (en entregables, la planillada). No cambia al reprogramar.">
-              <Icon size={12} d="M5 7V5a3 3 0 0 1 6 0v2M4 7h8v6H4z" />{w.original_target ? fmtDate(w.original_target, true) : 'se fija al poner el fin'}
-            </span>
-          </>)}
-          <span>Fin vigente</span>
+          <span title="Fecha de trabajo: se mueve libremente y solo cuenta como reprogramación al publicarla">Fin vigente</span>
           <DateField size="sm" className="pm-sel-block" value={w.target_date} ariaLabel="Fin vigente"
             onChange={(v2) => { if (v2 !== w.target_date) void upd({ target_date: v2 }); }} />
+          {w.class !== 'epic' && (<>
+            <span title="Fin de la última versión publicada (socializada)">Fin publicado</span>
+            <span className={`pm-fixed-date ${w.published_version && w.target_date !== w.published_target ? 'is-diff' : ''}`} title={w.original_target ? `V1 (fin original): ${fmtDate(w.original_target, true)}` : 'Aún no se publica'}>
+              <Icon size={12} d="M5 7V5a3 3 0 0 1 6 0v2M4 7h8v6H4z" />
+              {w.published_version ? <><b className="mono">V{w.published_version}</b>{fmtDate(w.published_target, true)}</> : 'sin publicar'}
+            </span>
+          </>)}
           <span>Entrega real</span>
           <DateField size="sm" className="pm-sel-block" value={w.actual_end} ariaLabel="Entrega real"
             onChange={(v2) => { if (v2 !== w.actual_end) void upd({ actual_end: v2 }); }} />
         </div>
-        {w.class !== 'epic' && <TargetHistory w={w} pmc={pmc} />}
+        <ItemVersions w={w} project={project} modules={modules} items={items} pmc={pmc} L={L} />
         {v && (
           <>
             <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--grid-line)', display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'var(--ink-3)' }}>{v.kind === 'late' ? 'Atraso a hoy' : 'Variación'}</span>
+              <span style={{ color: 'var(--ink-3)' }}>{v.kind === 'late' ? 'Atraso a hoy vs. V1' : 'Variación vs. V1'}</span>
               <b style={{ color: v.days > 0 ? (v.kind === 'late' ? 'var(--red)' : 'var(--orange)') : 'var(--green)' }}>
                 {v.days > 0 ? '+' : ''}{v.days} días hábiles
               </b>
@@ -188,7 +182,6 @@ export function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkIte
         </div>
       )}
       <Attachments w={w} />
-      {recommit && <Recommit w={w} pmc={pmc} onClose={() => setRecommit(false)} />}
       {mod && <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Etapa {L.moduleName(mod)} · {L.state.get(mod.state_id)?.name}</div>}
       <div>
         <div role="tablist" aria-label="Conversación e historial" className="pm-chips" style={{ marginBottom: 10 }}>
@@ -198,79 +191,5 @@ export function ItemPanel({ w, project, modules, pmc, L, onClose }: { w: WorkIte
         {tab === 'comments' ? <Comments itemId={w.id} /> : <History itemId={w.id} />}
       </div>
     </aside>
-  );
-}
-
-// Reprogramaciones del fin: cuántas veces se movió la fecha vigente y cuánto
-// se aleja del fin original, con el detalle (quién, cuándo, de qué fecha a cuál).
-function TargetHistory({ w, pmc }: { w: WorkItem; pmc: Pm }) {
-  const { sb, data } = pmc;
-  const [diff, setDiff] = useState<number | null>(null);
-  const [open, setOpen] = useState(false);
-  const [rows, setRows] = useState<{ id: number; actor_id: string | null; created_at: string; from: string | null; to: string | null }[] | null>(null);
-  useEffect(() => {
-    if (!sb || !w.original_target || !w.target_date || w.original_target === w.target_date) { setDiff(0); return; }
-    void sb.schema('pm').rpc('workdays_many', { p_pairs: [{ a: w.original_target, b: w.target_date }] })
-      .then(({ data: r }) => setDiff(((r as number[]) || [])[0] ?? null));
-  }, [sb, w.original_target, w.target_date]);
-  useEffect(() => {
-    if (!open || !sb) return;
-    void sb.schema('pm').from('activity').select('id,actor_id,created_at,changes').eq('entity', 'work_item').eq('entity_id', w.id)
-      .not('changes->target_date', 'is', null).order('id', { ascending: false }).limit(50)
-      .then(({ data: r }) => setRows((r || []).map((x) => ({ id: x.id, actor_id: x.actor_id, created_at: x.created_at, from: x.changes?.target_date?.[0] ?? null, to: x.changes?.target_date?.[1] ?? null }))));
-  }, [open, sb, w.id, w.target_changes]);
-  if (!data || !w.original_target) return null;
-  const n = w.target_changes || 0;
-  return (
-    <div className="pm-reprog">
-      <div className="pm-reprog-h">
-        <span className={n ? 'is-moved' : ''}>{n === 0 ? 'Sin reprogramar' : `Reprogramada ${n} ${n === 1 ? 'vez' : 'veces'}`}{w.recommits ? ` · recomprometida ${w.recommits} ${w.recommits === 1 ? 'vez' : 'veces'}` : ''}</span>
-        {diff != null && diff !== 0 && <b style={{ color: diff > 0 ? 'var(--red)' : 'var(--green)' }}>{diff > 0 ? '+' : ''}{diff} d hábiles vs. original</b>}
-        {n > 0 && <button type="button" className="pm-textbtn" onClick={() => setOpen(!open)}>{open ? 'Ocultar' : 'Ver cambios'}</button>}
-      </div>
-      {open && (
-        <div className="pm-reprog-list">
-          {rows === null && <span className="dim">Cargando…</span>}
-          {rows?.map((r) => (
-            <div key={r.id}>
-              <span className="mono">{r.from ? fmtDate(r.from) : '—'} → <b>{r.to ? fmtDate(r.to) : '—'}</b></span>
-              <span className="dim">{r.actor_id ? personName(data.people.find((p) => p.id === r.actor_id)) : 'Sistema (dependencias)'} · {fmtDate(r.created_at.slice(0, 10))}</span>
-            </div>
-          ))}
-          {rows && rows.length < n && <span className="dim">{n - rows.length} cambio{n - rows.length === 1 ? '' : 's'} anterior{n - rows.length === 1 ? '' : 'es'} al registro detallado (se limpió la actividad de prueba).</span>}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// Cambiar el compromiso: nueva fecha + motivo. Queda en el historial y como comentario.
-function Recommit({ w, pmc, onClose }: { w: WorkItem; pmc: Pm; onClose: () => void }) {
-  const [date, setDate] = useState<string | null>(w.target_date || w.original_target);
-  const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!date || !reason.trim()) return;
-    setBusy(true);
-    const r = await pmc.rpc('recommit_target', { p_item: w.id, p_date: date, p_reason: reason.trim() }, 'No se pudo recomprometer');
-    setBusy(false);
-    if (r.ok) { pmc.toast('Nuevo fin comprometido'); await pmc.refreshProject(w.project_id); onClose(); }
-  };
-  return (
-    <Modal title="Recomprometer fecha de fin" onClose={onClose}>
-      <form onSubmit={submit} style={{ display: 'grid', gap: 12, width: 400 }}>
-        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-3)' }}>
-          Úsalo solo cuando cambia el acuerdo (p. ej. el cliente aprueba una nueva fecha). El fin original pasa a la nueva fecha, el vigente se alinea y el conteo de reprogramaciones vuelve a cero. El cambio queda en el historial y como comentario con el motivo.
-        </p>
-        <div style={{ fontSize: 12.5 }}>Fin original actual: <b>{w.original_target ? fmtDate(w.original_target, true) : '—'}</b></div>
-        <Field label="Nuevo fin comprometido"><DateField className="pm-sel-block" value={date} onChange={setDate} clearable={false} /></Field>
-        <Field label="Motivo"><textarea className="pm-input" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Qué cambió y quién lo aprobó" required /></Field>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" className="pm-btn" onClick={onClose}>Cancelar</button>
-          <button type="submit" className="pm-btn primary" disabled={busy || !date || !reason.trim() || date === w.original_target}>{busy ? 'Guardando…' : 'Recomprometer'}</button>
-        </div>
-      </form>
-    </Modal>
   );
 }

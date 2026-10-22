@@ -1,19 +1,21 @@
 'use client';
 
-// Versiones del cronograma: guarda «fotos» (líneas base) y compara dos fuentes
-// — una versión guardada, el cronograma vigente o las fechas reales — ítem por
-// ítem, con la diferencia en días hábiles y un Gantt superpuesto.
+// Versiones del cronograma: compara dos fuentes — la V1 (fin original), lo
+// publicado, una publicación concreta, el cronograma vigente, las fechas reales
+// o una foto guardada — ítem por ítem, con la diferencia en días hábiles y un
+// Gantt superpuesto. Abajo, el registro de publicaciones y los cambios por área.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { itemTitle, personName, type Module, type Project, type WorkItem } from '@/lib/pm/data';
-import { Empty, Field, FilterChips, Icon, Modal } from '../ui';
+import { Empty, FilterChips, Icon } from '../ui';
 import { Select } from '../Select';
 import { fmtDate } from '../DateField';
 import { CLASS_LABEL, type Lk, type Pm } from './shared';
+import { areaName, PublishDates, canPublish, isPending } from './Releases';
 
 interface Baseline { id: string; module_id: string | null; number: number; name: string; reason: string | null; created_by: string | null; created_at: string }
 type Dates = { s: string | null; e: string | null; dur?: number | null };
-type Src = string; // 'current' | 'actual' | baseline id
+type Src = string; // 'current' | 'actual' | 'v1' | 'published' | 'rel:<id>' | baseline id
 
 const DAY = 864e5;
 const t = (d: string) => Date.parse(d + 'T00:00:00Z');
@@ -21,14 +23,14 @@ const t = (d: string) => Date.parse(d + 'T00:00:00Z');
 export function Versions({ project, modules, items, pmc, L }: { project: Project; modules: Module[]; items: WorkItem[]; pmc: Pm; L: Lk }) {
   const { sb, toast, data } = pmc;
   const [list, setList] = useState<Baseline[] | null>(null);
-  const [a, setA] = useState<Src>('');
-  const [b, setB] = useState<Src>('current');
+  const [a, setA] = useState<Src>('v1');
+  const [b, setB] = useState<Src>('published');
   const [stage, setStage] = useState('');
   const [show, setShow] = useState<'changed' | 'all'>('changed');
   const [snap, setSnap] = useState<Record<string, Map<string, Dates>>>({});
   const [ghosts, setGhosts] = useState<Map<string, { name: string; sequence_id: number; module_id: string | null; class: string }>>(new Map());
   const [wd, setWd] = useState<Map<string, number | null>>(new Map());
-  const [saving, setSaving] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const pm = useMemo(() => sb?.schema('pm'), [sb]);
 
   const loadList = useCallback(async () => {
@@ -36,14 +38,30 @@ export function Versions({ project, modules, items, pmc, L }: { project: Project
     const r = await pm.from('baselines').select('id,module_id,number,name,reason,created_by,created_at').eq('project_id', project.id).order('number', { ascending: false });
     const rows = (r.data || []) as Baseline[];
     setList(rows);
-    setA((cur) => cur || rows[0]?.id || 'actual');
   }, [pm, project.id]);
+
+  // Publicaciones del proyecto (de la más antigua a la más nueva) y sus versiones.
+  const releases = useMemo(() => (data?.releases || []).filter((r) => r.project_id === project.id), [data, project.id]);
+  const relItems = useMemo(() => { const ids = new Set(releases.map((r) => r.id)); return (data?.releaseItems || []).filter((x) => ids.has(x.release_id)); }, [data, releases]);
+  // Fechas publicadas hasta una publicación (incluida): la última versión de cada ítem.
+  const asOf = useCallback((upTo: number | null, onlyV1 = false) => {
+    const num = new Map(releases.map((r) => [r.id, r.number]));
+    const out = new Map<string, Dates & { v: number }>();
+    relItems.forEach((x) => {
+      const n = num.get(x.release_id) ?? 0;
+      if (upTo != null && n > upTo) return;
+      if (onlyV1 && x.version !== 1) return;
+      const cur = out.get(x.work_item_id);
+      if (!cur || x.version > cur.v) out.set(x.work_item_id, { s: x.start_date, e: x.target_date, v: x.version });
+    });
+    return out as Map<string, Dates>;
+  }, [releases, relItems]);
   useEffect(() => { void loadList(); }, [loadList]);
 
   // Carga los ítems de las versiones elegidas (una vez por versión).
   useEffect(() => {
     if (!pm) return;
-    [a, b].filter((s) => s && s !== 'current' && s !== 'actual' && !snap[s]).forEach(async (id) => {
+    [a, b].filter((s) => s && !['current', 'actual', 'v1', 'published'].includes(s) && !s.startsWith('rel:') && !snap[s]).forEach(async (id) => {
       const out = new Map<string, Dates>();
       for (let from = 0; ; from += 1000) {
         const r = await pm.from('baseline_items').select('work_item_id,start_date,target_date,duration_workdays').eq('baseline_id', id).order('work_item_id').range(from, from + 999);
@@ -57,8 +75,11 @@ export function Versions({ project, modules, items, pmc, L }: { project: Project
   const dates = useCallback((src: Src): Map<string, Dates> | null => {
     if (src === 'current') return new Map(items.filter((w) => w.start_date || w.target_date).map((w) => [w.id, { s: w.start_date, e: w.target_date, dur: w.duration_workdays }]));
     if (src === 'actual') return new Map(items.filter((w) => w.actual_start || w.actual_end).map((w) => [w.id, { s: w.actual_start || w.start_date, e: w.actual_end }]));
+    if (src === 'v1') return asOf(null, true);
+    if (src === 'published') return asOf(null);
+    if (src.startsWith('rel:')) { const r = releases.find((x) => x.id === src.slice(4)); return r ? asOf(r.number) : null; }
     return snap[src] || null;
-  }, [items, snap]);
+  }, [items, snap, asOf, releases]);
 
   const A = useMemo(() => (a ? dates(a) : null), [a, dates]);
   const B = useMemo(() => dates(b), [b, dates]);
@@ -123,12 +144,19 @@ export function Versions({ project, modules, items, pmc, L }: { project: Project
   const W = (x?: string | null, y?: string | null) => (x && y ? (x === y ? 0 : wd.get(`${x}|${y}`) ?? null) : null);
 
   if (!data || !pm) return null;
-  const srcLabel = (s: Src) => s === 'current' ? 'Vigente (hoy)' : s === 'actual' ? 'Real (entregas)' : (() => { const v = list?.find((x) => x.id === s); return v ? `V${v.number} · ${v.name}` : '…'; })();
+  const relLabel = (r: (typeof releases)[number]) => `P${r.number} · ${r.kind === 'initial' ? 'Versión inicial' : areaName(data, r.area_id) || 'Primeras fechas'}`;
+  const srcLabel = (s: Src) => s === 'current' ? 'Vigente (trabajo)' : s === 'actual' ? 'Real (entregas)' : s === 'v1' ? 'Original (V1)' : s === 'published' ? 'Publicado (última versión)'
+    : s.startsWith('rel:') ? (() => { const r = releases.find((x) => x.id === s.slice(4)); return r ? `Publicado hasta ${relLabel(r)}` : '…'; })()
+    : (() => { const v = list?.find((x) => x.id === s); return v ? `Foto ${v.number} · ${v.name}` : '…'; })();
   const options = [
-    { value: 'current', label: 'Vigente (hoy)', hint: 'fechas actuales', group: 'Cronograma' },
+    { value: 'v1', label: 'Original (V1)', hint: 'primer fin publicado', group: 'Publicado' },
+    { value: 'published', label: 'Publicado (última versión)', hint: 'lo socializado hoy', group: 'Publicado' },
+    ...[...releases].reverse().map((r) => ({ value: `rel:${r.id}`, label: `Hasta ${relLabel(r)}`, hint: fmtDate(r.created_at.slice(0, 10), false), group: 'Publicaciones' })),
+    { value: 'current', label: 'Vigente (trabajo)', hint: 'fechas actuales, publicadas o no', group: 'Cronograma' },
     { value: 'actual', label: 'Real (entregas)', hint: 'inicio y fin reales', group: 'Cronograma' },
-    ...(list || []).map((v) => ({ value: v.id, label: `V${v.number} · ${v.name}`, hint: fmtDate(v.created_at.slice(0, 10), false), group: 'Versiones guardadas' })),
+    ...(list || []).map((v) => ({ value: v.id, label: `Foto ${v.number} · ${v.name}`, hint: fmtDate(v.created_at.slice(0, 10), false), group: 'Fotos guardadas' })),
   ];
+  const pendingCount = items.filter(isPending).length;
 
   const leaf = rows.filter((r) => r.cls !== 'epic');
   const st = leaf.map((r) => {
@@ -173,11 +201,11 @@ export function Versions({ project, modules, items, pmc, L }: { project: Project
         <FilterChips<'changed' | 'all'> label="Mostrar" value={show} onChange={setShow} options={[{ key: 'changed', label: 'Solo cambios' }, { key: 'all', label: 'Todo' }]} />
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
           <button type="button" className="pm-btn" onClick={csv} disabled={!rows.length}>Descargar CSV</button>
-          <button type="button" className="pm-btn primary" onClick={() => setSaving(true)}>Guardar versión</button>
+          {canPublish(data, project) && <button type="button" className="pm-btn primary" onClick={() => setPublishing(true)}>Publicar fechas{pendingCount ? <span className="pm-count">{pendingCount}</span> : null}</button>}
         </div>
       </div>
 
-      {list && !list.length && a !== 'actual' && <Empty title="Todavía no hay versiones guardadas">Guarda una versión antes de cambiar el cronograma para poder comparar después. Mientras tanto puedes comparar Vigente contra Real.</Empty>}
+      {!releases.length && (a === 'v1' || a === 'published') && <Empty title="Todavía no hay fechas publicadas">Publica los fines de una etapa cuando ya estén socializados; esa será la V1. Mientras tanto puedes comparar Vigente contra Real.</Empty>}
       {(!A || !B) && a && <div style={{ padding: 20, color: 'var(--ink-3)' }}>Cargando versión…</div>}
 
       {A && B && (
@@ -199,7 +227,7 @@ export function Versions({ project, modules, items, pmc, L }: { project: Project
                 <th style={{ width: 70, textAlign: 'right' }} title="Diferencia de la fecha de fin en días hábiles">Δ fin</th>
                 <th style={{ width: 80, textAlign: 'right' }} title="Duración en días hábiles: base → comparada">Duración</th>
                 <th style={{ minWidth: 320 }}>
-                  <span className="pm-vlegend"><i className="a" />{a === 'current' ? 'Vigente' : a === 'actual' ? 'Real' : 'Base'}<i className="b" />Comparada</span>
+                  <span className="pm-vlegend"><i className="a" />Base<i className="b" />Comparada</span>
                 </th>
               </tr>
             </thead>
@@ -241,10 +269,11 @@ export function Versions({ project, modules, items, pmc, L }: { project: Project
             </tbody>
           </table>
           {!visible.length && <Empty title="No hay diferencias">Las dos fuentes tienen las mismas fechas{stage ? ' en esta etapa' : ''}.</Empty>}
+          <ReleaseLog releases={releases} relItems={relItems} modules={modules} L={L} pmc={pmc} onPick={(id) => { setA(`rel:${id}`); setB('published'); }} />
           <VersionList list={list || []} modules={modules} L={L} people={(id) => personName(L.person.get(id || ''))} />
         </div>
       )}
-      {saving && <SaveVersion project={project} modules={modules} L={L} pmc={pmc} onClose={() => setSaving(false)} onSaved={(id) => { void loadList().then(() => { setA(id); setB('current'); }); toast('Versión guardada'); }} />}
+      {publishing && <PublishDates project={project} modules={modules} items={items} pmc={pmc} L={L} onClose={() => setPublishing(false)} />}
     </div>
   );
 }
@@ -263,13 +292,14 @@ function VersionList({ list, modules, L, people }: { list: Baseline[]; modules: 
   if (!list.length) return null;
   return (
     <section style={{ padding: '20px 20px 32px' }}>
-      <h2 style={{ fontSize: 13, fontWeight: 600, margin: '0 0 8px' }}>Versiones guardadas</h2>
+      <h2 style={{ fontSize: 13, fontWeight: 600, margin: '0 0 2px' }}>Fotos guardadas</h2>
+      <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--ink-3)' }}>Copias completas del cronograma tomadas antes de existir las publicaciones (o al crear una etapa desde plantilla). Sirven para comparar, pero no cuentan como versiones.</p>
       <div className="pm-list" style={{ maxWidth: 900 }}>
         {list.map((v) => {
           const m = modules.find((x) => x.id === v.module_id);
           return (
             <div key={v.id} className="pm-list-row" style={{ alignItems: 'baseline' }}>
-              <b className="mono" style={{ width: 34 }}>V{v.number}</b>
+              <b className="mono" style={{ width: 34 }}>F{v.number}</b>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span>{v.name}</span>
                 {v.reason && <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-3)' }}>{v.reason}</span>}
@@ -284,32 +314,72 @@ function VersionList({ list, modules, L, people }: { list: Baseline[]; modules: 
   );
 }
 
-function SaveVersion({ project, modules, L, pmc, onClose, onSaved }: { project: Project; modules: Module[]; L: Lk; pmc: Pm; onClose: () => void; onSaved: (id: string) => void }) {
-  const [name, setName] = useState('');
-  const [reason, setReason] = useState('');
-  const [scope, setScope] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); if (!name.trim()) return;
-    setBusy(true);
-    const r = await pmc.rpc('create_baseline', { p_project: project.id, p_module: scope || null, p_name: name.trim(), p_reason: reason.trim() || null }, 'No se pudo guardar la versión');
-    setBusy(false);
-    if (r.ok) { onSaved(r.data as string); onClose(); }
-  };
+// Registro de publicaciones (como el historial de un set en BIM 360) y cuánto
+// movió el fin cada área que originó cambios.
+function ReleaseLog({ releases, relItems, modules, L, pmc, onPick }: {
+  releases: NonNullable<Pm['data']>['releases']; relItems: NonNullable<Pm['data']>['releaseItems'];
+  modules: Module[]; L: Lk; pmc: Pm; onPick: (id: string) => void;
+}) {
+  const { data } = pmc;
+  if (!data || !releases.length) return null;
+  const by = new Map<string, typeof relItems>();
+  relItems.forEach((x) => by.set(x.release_id, [...(by.get(x.release_id) || []), x]));
+  const changes = relItems.filter((x) => x.version > 1);
+  const areas = new Map<string, { n: number; wd: number }>();
+  changes.forEach((x) => {
+    const r = releases.find((y) => y.id === x.release_id);
+    const k = areaName(data, r?.area_id ?? null) || 'Sin área';
+    const cur = areas.get(k) || { n: 0, wd: 0 };
+    areas.set(k, { n: cur.n + 1, wd: cur.wd + (x.delta_wd || 0) });
+  });
+  const rows = [...areas.entries()].sort((x, y) => y[1].wd - x[1].wd || y[1].n - x[1].n);
+  const maxWd = Math.max(1, ...rows.map(([, v]) => Math.abs(v.wd)));
   return (
-    <Modal title="Guardar versión del cronograma" onClose={onClose}>
-      <form onSubmit={submit} style={{ display: 'grid', gap: 12, width: 440 }}>
-        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-3)' }}>Guarda una foto de las fechas de inicio y fin actuales. Después podrás compararla con el cronograma vigente o con otra versión. Las fotos no cambian aunque edites el cronograma.</p>
-        <Field label="Nombre"><input className="pm-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="p. ej. Ajuste por cambio de alcance" required autoFocus /></Field>
-        <Field label="Qué incluye">
-          <Select className="pm-sel-block" value={scope} onChange={setScope} options={[{ value: '', label: 'Todo el proyecto' }, ...modules.map((m) => ({ value: m.id, label: `Solo ${L.moduleName(m)}` }))]} />
-        </Field>
-        <Field label="Motivo (opcional)"><textarea className="pm-input" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Qué cambió y por qué" /></Field>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" className="pm-btn" onClick={onClose}>Cancelar</button>
-          <button type="submit" className="pm-btn primary" disabled={busy || !name.trim()}>{busy ? 'Guardando…' : 'Guardar versión'}</button>
+    <section style={{ padding: '20px 20px 0', display: 'grid', gap: 18, maxWidth: 980 }}>
+      {rows.length > 0 && (
+        <div>
+          <h2 style={{ fontSize: 13, fontWeight: 600, margin: '0 0 2px' }}>Reprogramaciones por área</h2>
+          <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--ink-3)' }}>{changes.length} versión{changes.length === 1 ? '' : 'es'} después de la V1. Días hábiles que movió el fin cada área (suma de cada cambio contra la versión anterior).</p>
+          {rows.map(([k, v]) => (
+            <div key={k} className="pm-relarea">
+              <span className="truncate">{k}</span>
+              <span><i style={{ width: `${(Math.abs(v.wd) / maxWd) * 100}%`, background: v.wd < 0 ? 'var(--green)' : undefined }} /></span>
+              <b className="mono" style={{ textAlign: 'right', color: v.wd > 0 ? 'var(--red)' : v.wd < 0 ? 'var(--green)' : 'var(--ink-3)' }}>{v.wd > 0 ? '+' : ''}{v.wd} d</b>
+              <span style={{ color: 'var(--ink-3)', textAlign: 'right' }}>{v.n} cambio{v.n === 1 ? '' : 's'}</span>
+            </div>
+          ))}
         </div>
-      </form>
-    </Modal>
+      )}
+      <div>
+        <h2 style={{ fontSize: 13, fontWeight: 600, margin: '0 0 8px' }}>Publicaciones</h2>
+        <div className="pm-list">
+          {[...releases].reverse().map((r) => {
+            const its = by.get(r.id) || [];
+            const v1 = its.filter((x) => x.version === 1).length;
+            const ch = its.filter((x) => x.version > 1);
+            const wd = ch.reduce((s2, x) => s2 + (x.delta_wd || 0), 0);
+            const m = modules.find((x) => x.id === r.module_id);
+            const who = r.published_by ? personName(L.person.get(r.published_by)) : null;
+            const area = areaName(data, r.area_id);
+            return (
+              <div key={r.id} className="pm-list-row" style={{ alignItems: 'baseline' }}>
+                <button type="button" className="pm-textbtn mono" style={{ width: 34, fontWeight: 700 }} title="Comparar esta publicación contra lo publicado hoy" onClick={() => onPick(r.id)}>P{r.number}</button>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span>
+                    {r.kind === 'initial' ? 'Versión inicial' : [v1 ? `${v1} fecha${v1 === 1 ? '' : 's'} nueva${v1 === 1 ? '' : 's'}` : '', ch.length ? `${ch.length} reprogramada${ch.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')}
+                    {r.kind === 'initial' && <span style={{ color: 'var(--ink-3)' }}> · {its.length} ítems</span>}
+                    {ch.length > 0 && <b className="mono" style={{ marginLeft: 8, color: wd > 0 ? 'var(--red)' : wd < 0 ? 'var(--green)' : 'var(--ink-3)' }}>{wd > 0 ? '+' : ''}{wd} d</b>}
+                    {area && <span className="pm-vtag" style={{ marginLeft: 8, background: 'var(--field)', color: 'var(--ink-2)' }}>{area}</span>}
+                  </span>
+                  {r.reason && <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-3)' }}>{r.reason}</span>}
+                </span>
+                <span style={{ fontSize: 12, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>{m ? L.moduleName(m) : r.kind === 'initial' ? 'Todo el proyecto' : 'Varias / sueltos'}</span>
+                <span style={{ fontSize: 12, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>{fmtDate(r.created_at.slice(0, 10))}{who ? ` · ${who}` : ''}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
   );
 }
