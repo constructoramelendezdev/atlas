@@ -21,7 +21,7 @@ const DAY = 864e5;
 const t = (d: string) => Date.parse(d + 'T00:00:00Z');
 
 export function Versions({ project, modules, items, pmc, L }: { project: Project; modules: Module[]; items: WorkItem[]; pmc: Pm; L: Lk }) {
-  const { sb, toast, data } = pmc;
+  const { sb, data } = pmc;
   const [list, setList] = useState<Baseline[] | null>(null);
   const [a, setA] = useState<Src>('v1');
   const [b, setB] = useState<Src>('published');
