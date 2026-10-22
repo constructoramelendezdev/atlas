@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { personName, useLookups, usePm } from '@/lib/pm/data';
 import { Avatar, Icon } from './ui';
+import { ChangePassword } from './ChangePassword';
 
 // Sidebar por funciones, en tres niveles:
 //   sección (Tableros, Proyectos, Capacidad, Ajustes)
@@ -43,6 +44,7 @@ export default function Sidebar() {
   const params = useSearchParams();
   const [collapsed, setCollapsed] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set(['boards', 'projects']));
+  const [pwOpen, setPwOpen] = useState(false);
 
   useEffect(() => { const p = readPrefs(); setCollapsed(p.collapsed); setOpen(new Set(p.open)); }, []);
   // La sección de la pantalla actual siempre aparece desplegada.
@@ -221,6 +223,9 @@ export default function Sidebar() {
               <div className="truncate" style={{ fontWeight: 600, fontSize: 12.5 }}>{personName(me)}</div>
               <div className="truncate" style={{ fontSize: 11, color: 'var(--ink-3)' }}>{me ? (L.role.get(me.role_id || '')?.name || '—') : ''}</div>
             </div>
+            <button type="button" className="pm-icon-btn" aria-label="Cambiar contraseña" title="Cambiar contraseña" onClick={() => setPwOpen(true)}>
+              <Icon size={15} d="M10 2.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM7.5 8.5 2.5 13.5v1h2v-1.5h1.5v-1.5h1.5l1-1" />
+            </button>
             <form action="/auth/signout" method="post">
               <button type="submit" className="pm-icon-btn" aria-label="Cerrar sesión" title="Cerrar sesión">
                 <Icon size={15} d="M6 3H3.5v10H6M10 5l3 3-3 3M13 8H6.5" />
@@ -229,6 +234,7 @@ export default function Sidebar() {
           </>
         )}
       </div>
+      {pwOpen && <ChangePassword onClose={() => setPwOpen(false)} />}
     </aside>
   );
 }

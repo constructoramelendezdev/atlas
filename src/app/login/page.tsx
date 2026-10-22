@@ -69,6 +69,7 @@ function LoginInner() {
       // Supabase Auth lo devuelve como un error genérico de base de datos.
       if (mode === 'signup' && /database error|corporativo/i.test(m)) setErr('Solo se pueden crear cuentas con el correo corporativo.');
       else if (/invalid login credentials/i.test(m)) setErr('Correo o contraseña incorrectos.');
+      else if (/rate limit|frecuencia|over_email_send_rate/i.test(m)) setErr('No se pudo enviar el correo (límite de envíos de Supabase). Pide a un administrador que cree tu cuenta con una contraseña temporal; luego la cambias desde la app.');
       else if (/email not confirmed/i.test(m)) setErr('Aún no confirmas tu correo. Busca el mensaje de confirmación en tu bandeja.');
       else setErr(m || 'No se pudo completar la solicitud.');
     } finally {
