@@ -9,13 +9,14 @@ export type FieldType = 'text' | 'num' | 'date';
 export interface FieldDef { key: string; label: string; type: FieldType; multi?: boolean }
 export type Row = Record<string, any> & { _id: string; _project?: string; _href?: string };
 
-export type SourceKey = 'items' | 'projects' | 'people' | 'assignments' | 'history';
+export type SourceKey = 'items' | 'projects' | 'people' | 'assignments' | 'history' | 'versions';
 export const SOURCES: { key: SourceKey; label: string; help: string }[] = [
   { key: 'items', label: 'Ítems', help: 'Tareas, entregables, hitos e incidencias' },
   { key: 'projects', label: 'Proyectos', help: 'Un registro por proyecto' },
   { key: 'people', label: 'Personas', help: 'Equipo con su carga actual' },
   { key: 'assignments', label: 'Asignaciones', help: 'Persona × proyecto con % de dedicación vigente' },
   { key: 'history', label: 'Historial semanal', help: 'Foto de asignaciones de cada lunes' },
+  { key: 'versions', label: 'Versiones de fechas', help: 'Cada versión publicada del fin de un ítem (V1 y reprogramaciones)' },
 ];
 
 const STAGE_LABEL: Partial<Record<StateGroup, string>> = {
@@ -59,7 +60,11 @@ export const FIELDS: Record<SourceKey, FieldDef[]> = {
     { key: 'duration', label: 'Duración (días hábiles)', type: 'num' },
     { key: 'sheets', label: 'Planos entregados', type: 'num' },
     { key: 'sheets_changed', label: 'Planos con cambios', type: 'num' },
+    { key: 'published', label: 'Fin publicado', type: 'date' },
+    { key: 'version', label: 'Versión publicada', type: 'num' },
     { key: 'reprog', label: 'Veces reprogramado', type: 'num' },
+    { key: 'drift', label: 'Desviación vs V1 (días hábiles)', type: 'num' },
+    { key: 'unpublished', label: 'Fin sin publicar', type: 'text' },
     { key: 'segment', label: 'Segmento', type: 'text' },
     { key: 'complexity', label: 'Complejidad', type: 'text' },
   ],
@@ -104,6 +109,25 @@ export const FIELDS: Record<SourceKey, FieldDef[]> = {
     { key: 'project', label: 'Proyecto', type: 'text' },
     { key: 'alloc', label: 'Dedicación %', type: 'num' },
     { key: 'fte', label: 'Personas equivalentes', type: 'num' },
+  ],
+  versions: [
+    { key: 'kind', label: 'Tipo', type: 'text' },
+    { key: 'area', label: 'Área que originó el cambio', type: 'text' },
+    { key: 'reason', label: 'Motivo', type: 'text' },
+    { key: 'project', label: 'Proyecto', type: 'text' },
+    { key: 'stage', label: 'Etapa', type: 'text' },
+    { key: 'key', label: 'Código', type: 'text' },
+    { key: 'title', label: 'Ítem', type: 'text' },
+    { key: 'class', label: 'Clase', type: 'text' },
+    { key: 'version', label: 'Versión', type: 'num' },
+    { key: 'target', label: 'Fin publicado', type: 'date' },
+    { key: 'prev', label: 'Fin anterior', type: 'date' },
+    { key: 'delta', label: 'Cambio vs versión anterior (días hábiles)', type: 'num' },
+    { key: 'drift', label: 'Desviación vs V1 (días hábiles)', type: 'num' },
+    { key: 'published_at', label: 'Fecha de publicación', type: 'date' },
+    { key: 'month', label: 'Mes de publicación', type: 'text' },
+    { key: 'by', label: 'Publicó', type: 'text' },
+    { key: 'release', label: 'Publicación', type: 'text' },
   ],
 };
 export const fieldOf = (src: SourceKey, key: string) => FIELDS[src].find((f) => f.key === key);
@@ -216,7 +240,11 @@ export function buildRows(d: PmData, src: SourceKey, projectId?: string | null):
         duration: sch?.duration_wd ?? null,
         sheets: w.sheets_delivered ?? null,
         sheets_changed: w.sheets_changed ?? null,
-        reprog: w.class === 'epic' ? null : w.target_changes ?? 0,
+        published: w.published_target,
+        version: w.class === 'epic' ? null : w.published_version,
+        reprog: w.class === 'epic' ? null : Math.max(0, w.published_version - 1),
+        drift: w.class === 'epic' || !w.published_version ? null : w.published_drift_wd ?? 0,
+        unpublished: w.class === 'epic' || !w.target_date ? null : w.published_version === 0 ? 'Nunca publicado' : w.target_date !== w.published_target ? 'Cambió sin publicar' : 'No',
         segment: p?.segment_id ? lookup.get(p.segment_id) ?? null : null,
         complexity: p?.complexity_level != null ? cx.get(p.complexity_level) ?? String(p.complexity_level) : null,
       };
@@ -272,6 +300,27 @@ export function buildRows(d: PmData, src: SourceKey, projectId?: string | null):
         role: pr?.role_id ? role.get(pr.role_id) ?? null : null,
         alloc: a.allocation_pct, start: a.start_date, end: a.end_date,
       };
+    });
+  }
+  if (src === 'versions') {
+    const rel = new Map(d.releases.map((r) => [r.id, r]));
+    return d.releaseItems.flatMap((x) => {
+      const r = rel.get(x.release_id); const w = item.get(x.work_item_id);
+      if (!r || !w || !inScope(w.project_id)) return [];
+      const p = project.get(w.project_id);
+      const m = w.module_id ? module.get(w.module_id) : undefined;
+      const stage = m ? mtype.get(m.module_type_id)?.name ?? null : null;
+      const at = r.created_at.slice(0, 10);
+      return [{
+        _id: `${x.release_id}-${x.work_item_id}`, _project: w.project_id, _href: `/proyectos/${w.project_id}?item=${w.id}`,
+        kind: x.version === 1 ? 'Fin original (V1)' : 'Reprogramación',
+        area: x.version === 1 ? null : r.area_id ? lookup.get(r.area_id) ?? '(área retirada)' : 'Sin área',
+        reason: x.version === 1 ? null : r.reason,
+        project: p?.name ?? null, stage, key: `${p?.identifier ?? '?'}-${w.sequence_id}`, title: itemTitle(w, stage ?? undefined),
+        class: CLASS_LABEL[w.class] ?? w.class, version: x.version, target: x.target_date, prev: x.prev_target,
+        delta: x.delta_wd, drift: x.drift_wd, published_at: at, month: monthLabel(at), [`${SORT_KEY}month`]: at.slice(0, 7),
+        by: pname(r.published_by), release: `${p?.identifier ?? '?'} P${r.number}`,
+      }];
     });
   }
   // history

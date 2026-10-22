@@ -26,6 +26,6 @@ export function VarianceTag({ v, done, hasPlan }: { v: ReturnType<typeof varianc
     if (v.days < 0) return <Tag base="#2F7D4F">{v.days} d hábiles</Tag>;
     return <Tag base="#2F7D4F">A tiempo</Tag>;
   }
-  if (done && !hasPlan) return <Tag>Sin fin comprometido</Tag>;
+  if (done && !hasPlan) return <Tag>Sin fin publicado</Tag>;
   return null;
 }

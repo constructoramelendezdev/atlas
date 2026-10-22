@@ -16,7 +16,7 @@ export type Priority = 'none' | 'urgent' | 'high' | 'medium' | 'low';
 export type ItemClass = 'epic' | 'task' | 'milestone' | 'deliverable' | 'issue';
 
 export interface State { id: string; scope: 'project' | 'module' | 'work_item'; name: string; group: StateGroup; color: string | null; sequence: number; is_default: boolean }
-export interface Lookup { id: string; kind: string; name: string; sort_order: number }
+export interface Lookup { id: string; kind: string; name: string; sort_order: number; active?: boolean }
 export interface ModuleType { id: string; name: string; sort_order: number; is_repeatable: boolean }
 export interface Person { id: string; full_name: string; display_name: string | null; email: string | null; role_id: string | null; capacity_pct: number | null; color: string | null; active: boolean; auth_id: string | null }
 export interface Role { id: string; name: string }
@@ -35,7 +35,7 @@ export interface WorkItem {
   id: string; project_id: string; module_id: string | null; parent_id: string | null; sequence_id: number;
   class: ItemClass; name: string; description: string | null; state_id: string; priority: Priority;
   start_date: string | null; target_date: string | null; actual_start: string | null; actual_end: string | null; progress: number;
-  sheets_delivered: number | null; sheets_changed: number | null; original_target: string | null; target_changes: number; recommits: number;
+  sheets_delivered: number | null; sheets_changed: number | null; original_target: string | null; published_target: string | null; published_version: number; published_drift_wd: number | null;
   sort_order: number; created_at: string; updated_at: string; standard_workdays: number | null; duration_workdays: number | null;
 }
 export interface Deliverable { work_item_id: string; committed_due: string | null; sheets_planned: number | null; sheets_delivered: number | null; sheets_changed: number | null }
@@ -49,6 +49,10 @@ export interface Notification {
   id: string; kind: 'assign' | 'support' | 'comment' | 'mention' | 'status'; work_item_id: string | null; project_id: string | null;
   actor_id: string | null; comment_id: string | null; title: string | null; snippet: string | null; read_at: string | null; created_at: string;
 }
+/** Publicación de fechas (P1, P2…): agrupa las versiones nuevas de varios ítems. */
+export interface DateRelease { id: string; project_id: string; module_id: string | null; number: number; kind: 'initial' | 'publish'; area_id: string | null; reason: string | null; published_by: string | null; created_at: string }
+/** Versión publicada del fin de un ítem (V1, V2…). */
+export interface ReleaseItem { release_id: string; work_item_id: string; version: number; start_date: string | null; target_date: string; prev_target: string | null; delta_wd: number | null; drift_wd: number | null }
 export interface Template { id: string; name: string; module_type_id: string; version_id: string | null }
 
 export interface PmData {
@@ -77,6 +81,9 @@ export interface PmData {
   dashboards: Dashboard[];
   widgets: Widget[];
   snapshots: Snapshot[];
+  /** Publicaciones de fechas y versiones de cada ítem. */
+  releases: DateRelease[];
+  releaseItems: ReleaseItem[];
   /** Fechas, duración y variación en días hábiles calculadas por la base (pm.v_item_schedule). */
   schedule: Map<string, ItemSchedule>;
   favorites: Set<string>; // `${entity}:${id}`
@@ -142,17 +149,17 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
   const wsId = ws.id as string;
   const { data: auth } = await sb.auth.getUser();
 
-  const [teams, states, lookups, macros, mtypes, projects, modules, items, delivs, assignees, people, roles, members, asg, tpls, versions, cals, cx, dashes, widgets, snaps, itypes, sched, favs, notifs] =
+  const [teams, states, lookups, macros, mtypes, projects, modules, items, delivs, assignees, people, roles, members, asg, tpls, versions, cals, cx, dashes, widgets, snaps, itypes, sched, favs, notifs, rels, relItems] =
     await Promise.all([
       q(pm.from('teams').select('id').eq('workspace_id', wsId).limit(1)),
       q<State>(pm.from('states').select('id,scope,name,group,color,sequence,is_default').eq('workspace_id', wsId).order('sequence')),
-      q<Lookup>(pm.from('lookups').select('id,kind,name,sort_order').eq('workspace_id', wsId).order('sort_order')),
+      q<Lookup>(pm.from('lookups').select('id,kind,name,sort_order,active').eq('workspace_id', wsId).order('sort_order')),
       q(pm.from('macroprojects').select('id,name').eq('workspace_id', wsId).order('name')),
       q<ModuleType>(pm.from('module_types').select('id,name,sort_order,is_repeatable').eq('workspace_id', wsId).is('archived_at', null).order('sort_order')),
       all<Project>((a, b) => pm.from('projects').select('id,identifier,code,name,description,macroproject_id,project_type_id,segment_id,complexity_level,complexity_note,state_id,priority,lead_id,start_date,target_date,created_at,updated_at')
         .eq('workspace_id', wsId).is('deleted_at', null).order('name').order('id').range(a, b), 'proyectos', truncated),
       all<Module>((a, b) => pm.from('modules').select('id,project_id,module_type_id,iteration,name,state_id,lead_id,start_date,target_date,actual_start,actual_end,sort_order,duration_factor,updated_at').is('deleted_at', null).order('id').range(a, b), 'etapas', truncated),
-      all<WorkItem>((a, b) => pm.from('work_items').select('id,project_id,module_id,parent_id,sequence_id,class,name,description,state_id,priority,start_date,target_date,actual_start,actual_end,progress,sheets_delivered,sheets_changed,original_target,target_changes,recommits,sort_order,created_at,updated_at,standard_workdays,duration_workdays')
+      all<WorkItem>((a, b) => pm.from('work_items').select('id,project_id,module_id,parent_id,sequence_id,class,name,description,state_id,priority,start_date,target_date,actual_start,actual_end,progress,sheets_delivered,sheets_changed,original_target,published_target,published_version,published_drift_wd,sort_order,created_at,updated_at,standard_workdays,duration_workdays')
         .is('deleted_at', null).order('id').range(a, b), 'ítems', truncated),
       all<Deliverable>((a, b) => pm.from('deliverable_details').select('work_item_id,committed_due,sheets_planned,sheets_delivered,sheets_changed').order('work_item_id').range(a, b), 'entregables', truncated),
       all((a, b) => pm.from('work_item_assignees').select('work_item_id,person_id,kind').order('work_item_id').order('person_id').range(a, b), 'asignados', truncated),
@@ -172,6 +179,8 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
       all<ItemSchedule>((a, b) => pm.from('v_item_schedule').select('work_item_id,planned,duration_wd,variance_wd,late_wd').order('work_item_id').range(a, b), 'fechas', truncated),
       q(pm.from('favorites').select('entity,entity_id')),
       q<Notification>(pm.from('notifications').select('id,kind,work_item_id,project_id,actor_id,comment_id,title,snippet,read_at,created_at').order('created_at', { ascending: false }).limit(300)),
+      all<DateRelease>((a, b) => pm.from('date_releases').select('id,project_id,module_id,number,kind,area_id,reason,published_by,created_at').order('id').range(a, b), 'publicaciones', truncated),
+      all<ReleaseItem>((a, b) => pm.from('date_release_items').select('release_id,work_item_id,version,start_date,target_date,prev_target,delta_wd,drift_wd').order('release_id').order('work_item_id').range(a, b), 'versiones', truncated),
     ]);
 
   const cal = cals.find((c) => c.is_default) || cals[0];
@@ -213,6 +222,8 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
     widgets: widgets.map((w) => ({ ...w, config: w.type === 'query' ? migrateWidgetConfig(w.config) : w.config, position: Number(w.position), width: Number(w.width), x: Number(w.x), y: Number(w.y), w: Number(w.w), h: Number(w.h) }))
       .sort((a, b) => a.position - b.position),
     snapshots: snaps.map((x) => ({ ...x, allocation_pct: Number(x.allocation_pct) || 0 })),
+    releases: rels.filter((r) => liveProjects.has(r.project_id)).sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    releaseItems: relItems,
     schedule: new Map(sched.map((x) => [x.work_item_id, x])),
     favorites: new Set(favs.map((f) => `${f.entity}:${f.entity_id}`)),
     notifications: notifs,
@@ -331,7 +342,7 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     if (!sb) return;
     const pm = sb.schema('pm');
     const [{ data: its }, { data: mods }, { data: sch }] = await Promise.all([
-      pm.from('work_items').select('id,start_date,target_date,actual_start,actual_end,updated_at,duration_workdays,original_target,target_changes,recommits').eq('project_id', projectId).is('deleted_at', null),
+      pm.from('work_items').select('id,start_date,target_date,actual_start,actual_end,updated_at,duration_workdays,original_target,published_target,published_version,published_drift_wd').eq('project_id', projectId).is('deleted_at', null),
       pm.from('modules').select('id,start_date,target_date,actual_start,actual_end,updated_at').eq('project_id', projectId).is('deleted_at', null),
       pm.from('v_item_schedule').select('work_item_id,planned,duration_wd,variance_wd,late_wd').in('work_item_id', (dataRef.current?.items || []).filter((w) => w.project_id === projectId).map((w) => w.id)),
     ]);

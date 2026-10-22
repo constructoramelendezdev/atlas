@@ -15,6 +15,7 @@ import { BulkBar, makeOps } from '@/components/pm/project/ItemOps';
 import { FavStar } from '@/components/pm/Social';
 import { Versions } from '@/components/pm/project/Versions';
 import type { ItemFilter } from '@/components/pm/project/shared';
+import { PublishDates, canPublish, isPending } from '@/components/pm/project/Releases';
 
 type Tab = 'home' | 'items' | 'timeline' | 'versions' | 'details';
 
@@ -32,6 +33,7 @@ export default function ProjectPage() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const anchor = useRef<string | null>(null);
   const [newModule, setNewModule] = useState(false);
+  const [publish, setPublish] = useState<{ module?: string | null } | null>(null);
   const focusModule = params.get('etapa');
 
   useEffect(() => { if (focusModule) setTab('items'); }, [focusModule]);
@@ -51,6 +53,7 @@ export default function ProjectPage() {
   const leaves = items.filter((w) => w.class !== 'epic');
   const counts = { open: leaves.filter((w) => !isDone(w)).length, done: leaves.filter(isDone).length, all: leaves.length };
   const sel = items.find((w) => w.id === selected) || null;
+  const pendingCount = items.filter(isPending).length;
   const ops = makeOps({ pmc, L, project, items, modules, picked, setPicked, anchor, onSelect: setSelected });
 
   return (
@@ -68,6 +71,11 @@ export default function ProjectPage() {
           ))}
         </div>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+          {canPublish(data, project) && (
+            <button type="button" className="pm-btn" onClick={() => setPublish({})} title="Publicar los fines ya socializados como versión nueva">
+              Publicar fechas{pendingCount ? <span className="pm-count">{pendingCount}</span> : null}
+            </button>
+          )}
           <button type="button" className="pm-btn primary" onClick={() => setNewModule(true)}>Nueva etapa</button>
         </div>
       </header>
@@ -95,12 +103,12 @@ export default function ProjectPage() {
             {!modules.length && !items.length && <Empty title="Este proyecto aún no tiene etapas">Crea la primera con «Nueva etapa».</Empty>}
             {modules.filter((m) => !focusModule || m.id === focusModule).map((m) => (
               <ModuleGroup key={m.id} m={m} project={project} items={items.filter((w) => w.module_id === m.id)} filter={filter}
-                selected={selected} onSelect={setSelected} pmc={pmc} L={L} dragId={dragId} setDragId={setDragId} allItems={items} ops={ops} picked={picked}
+                selected={selected} onSelect={setSelected} pmc={pmc} L={L} dragId={dragId} setDragId={setDragId} allItems={items} ops={ops} picked={picked} onPublish={(mid) => setPublish({ module: mid ?? 'none' })}
                 defaultOpen={focusModule ? m.id === focusModule : !DONE.includes(L.groupOf(m.state_id))} />
             ))}
             {!focusModule && (items.some((w) => !w.module_id) || dragId) && (
               <ModuleGroup m={null} project={project} items={items.filter((w) => !w.module_id)} filter={filter}
-                selected={selected} onSelect={setSelected} pmc={pmc} L={L} defaultOpen dragId={dragId} setDragId={setDragId} allItems={items} ops={ops} picked={picked} />
+                selected={selected} onSelect={setSelected} pmc={pmc} L={L} defaultOpen dragId={dragId} setDragId={setDragId} allItems={items} ops={ops} picked={picked} onPublish={() => setPublish({ module: 'none' })} />
             )}
             {!focusModule && (
               <button type="button" className="pm-add-stage" onClick={() => setNewModule(true)}>
@@ -108,12 +116,13 @@ export default function ProjectPage() {
               </button>
             )}
           </section>
-          {sel && <ItemPanel key={sel.id} w={sel} project={project} modules={modules} pmc={pmc} L={L} onClose={() => setSelected(null)} />}
+          {sel && <ItemPanel key={sel.id} w={sel} project={project} modules={modules} items={items} pmc={pmc} L={L} onClose={() => setSelected(null)} />}
         </div>
       )}
       {tab === 'timeline' && <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}><GanttView projectId={project.id} /></div>}
       {tab === 'versions' && <Versions project={project} modules={modules} items={items} pmc={pmc} L={L} />}
       {tab === 'details' && <Details project={project} pmc={pmc} L={L} />}
+      {publish && <PublishDates project={project} modules={modules} items={items} pmc={pmc} L={L} module={publish.module} onClose={() => setPublish(null)} />}
       {newModule && <NewModule project={project} modules={modules} pmc={pmc} L={L} onClose={() => setNewModule(false)} />}
     </>
   );
