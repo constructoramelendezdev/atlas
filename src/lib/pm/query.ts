@@ -384,7 +384,25 @@ export function ruleReady(type: FieldType | undefined, r: Rule) {
   const op = OPS[type || 'text'].find((o) => o.key === r.op);
   return !op?.needs || String(r.v ?? '').trim() !== '';
 }
+// Filtros de tablero por persona y por proyecto: una sola regla sintética que cada
+// conjunto de datos traduce a sus propios campos (op «en», valores separados por «|»).
+export const PERSON_RULE = '__person';
+export const PROJECT_RULE = '__project';
+const SYN_FIELDS: Record<string, Partial<Record<SourceKey, string[]>>> = {
+  [PERSON_RULE]: { items: ['owner', 'support'], projects: ['lead'], people: ['person'], assignments: ['person'], history: ['person'] },
+  [PROJECT_RULE]: { items: ['project'], projects: ['project'], assignments: ['project'], history: ['project'], versions: ['project'] },
+};
+export const packNames = (names: string[]) => names.join('|');
+function synMatch(src: SourceKey, r: Row, rule: Rule) {
+  const fields = SYN_FIELDS[rule.k]?.[src];
+  if (!fields) return true; // el conjunto no tiene ese dato: el filtro no aplica
+  const names = rule.v.split('|').filter(Boolean);
+  if (!names.length) return true;
+  return fields.some((f) => [].concat(r[f] ?? []).some((x) => names.includes(String(x))));
+}
 export function applyFilters(src: SourceKey, rows: Row[], rules: Rule[] = [], logic: 'all' | 'any' = 'all') {
+  const syn = rules.filter((r) => r.k in SYN_FIELDS);
+  if (syn.length) { rows = rows.filter((r) => syn.every((q) => synMatch(src, r, q))); rules = rules.filter((r) => !(r.k in SYN_FIELDS)); }
   const own = rules.filter((r) => { const f = fieldOf(src, r.k); return f && ruleReady(f.type, r); });
   if (!own.length) return rows;
   return rows.filter((r) => (logic === 'any' ? own.some((q) => testRule(src, r, q)) : own.every((q) => testRule(src, r, q))));
