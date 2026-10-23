@@ -209,6 +209,7 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
                     <>
                       {w.published_version > 1 && <span className="pm-vchip" title={`Reprogramada ${w.published_version - 1} ${w.published_version === 2 ? 'vez' : 'veces'} (versiones publicadas)`}>V{w.published_version}</span>}
                       {isPending(w) && <span className={`pm-unpub-dot ${isChange(w) ? 'is-change' : ''}`} title={isChange(w) ? `Fin vigente sin publicar (V${w.published_version}: ${fmtDate(w.published_target)})` : 'Fin aún no publicado'} />}
+                      {pmc.data?.critical.get(w.id)?.is_critical && <span className="pm-crit-chip" title={`Ruta crítica: holgura ${pmc.data.critical.get(w.id)?.float_wd} d háb. Un atraso aquí mueve la entrega final.`}>Crítica</span>}
                       <VarianceTag v={v} done={done} hasPlan={!!w.original_target} />
                       <button type="button" className="pm-icon-btn pm-row-add" style={{ width: 24, height: 24 }} aria-label="Agregar subtarea" title="Agregar subtarea"
                         onClick={(e) => { e.stopPropagation(); setClosedEpics((x) => { const n = new Set(x); n.delete(w.id); return n; }); startAdd(w.id, 'task'); }}><Icon d="M8 3.5v9M3.5 8h9" size={13} /></button>

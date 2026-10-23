@@ -58,6 +58,8 @@ export const FIELDS: Record<SourceKey, FieldDef[]> = {
     { key: 'ontime_pct', label: 'A tiempo (100/0)', type: 'num' },
     { key: 'variance', label: 'Variación (días hábiles)', type: 'num' },
     { key: 'duration', label: 'Duración (días hábiles)', type: 'num' },
+    { key: 'float_wd', label: 'Holgura (días hábiles)', type: 'num' },
+    { key: 'critical', label: 'Ruta crítica', type: 'text' },
     { key: 'sheets', label: 'Planos entregados', type: 'num' },
     { key: 'sheets_changed', label: 'Planos con cambios', type: 'num' },
     { key: 'published', label: 'Fin publicado', type: 'date' },
@@ -211,6 +213,7 @@ export function buildRows(d: PmData, src: SourceKey, projectId?: string | null):
       const plan = committed || w.target_date;
       const ontime = w.actual_end ? (plan ? (w.actual_end <= plan ? 'A tiempo' : 'Tarde') : 'Sin fecha planeada') : null;
       const sch = d.schedule.get(w.id);
+      const cp = d.critical.get(w.id);
       const variance = sch ? (sch.variance_wd ?? sch.late_wd ?? null) : null;
       let parent = w.parent_id ? item.get(w.parent_id) : undefined;
       while (parent && parent.class !== 'epic' && parent.parent_id) parent = item.get(parent.parent_id);
@@ -237,6 +240,8 @@ export function buildRows(d: PmData, src: SourceKey, projectId?: string | null):
         ontime, ontime_pct: ontime === 'A tiempo' ? 100 : ontime === 'Tarde' ? 0 : null,
         variance,
         duration: sch?.duration_wd ?? null,
+        float_wd: cp?.float_wd ?? null,
+        critical: cp ? (cp.is_critical ? 'Sí' : 'No') : null,
         sheets: w.sheets_delivered ?? null,
         sheets_changed: w.sheets_changed ?? null,
         published: w.published_target,
