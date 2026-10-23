@@ -6,11 +6,12 @@
 // de configuración y widgets quitados. Cada widget es una consulta editable.
 
 import Link from 'next/link';
+import MultiPill from './BoardPills';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePm, type Dashboard, type PmData, type Widget } from '@/lib/pm/data';
 import {
-  AGGS, FIELDS, OPS, PRESETS, SOURCES, VIZ, buildRows, fieldOf, ruleText,
+  AGGS, FIELDS, OPS, PERSON_RULE, PRESETS, PROJECT_RULE, SOURCES, VIZ, buildRows, fieldOf, packNames, ruleText,
   type QueryCfg, type Rule, type SourceKey,
 } from '@/lib/pm/query';
 import QueryViz from './QueryViz';
@@ -107,6 +108,8 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
   const [sel, setSel] = useState<string | null>(null);
   const [newBoard, setNewBoard] = useState(params.get('nuevo') === '1');
   const [filters, setFilters] = useState<Rule[]>([]);
+  const [fPeople, setFPeople] = useState<string[]>([]);
+  const [fProjects, setFProjects] = useState<string[]>([]);
   const [drag, setDrag] = useState<{ id: string; layout: Layout; ghost: React.CSSProperties; bad: Box | null } | null>(null);
   const undo = useRef<Undo[]>([]);
   const canvas = useRef<HTMLDivElement>(null);
@@ -114,7 +117,7 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
   const focus = params.get('w');
 
   useEffect(() => { setNewBoard(params.get('nuevo') === '1'); }, [params]);
-  useEffect(() => { setFilters([]); setSel(null); undo.current = []; }, [dashboard.id, projectId]);
+  useEffect(() => { setFilters([]); setFPeople([]); setFProjects([]); setSel(null); undo.current = []; }, [dashboard.id, projectId]);
   useLayoutEffect(() => {
     const el = canvas.current; if (!el) return;
     const ro = new ResizeObserver(() => setSize({ W: el.clientWidth, H: el.clientHeight }));
@@ -297,10 +300,17 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
   const toggleShared = () =>
     mutate((d) => { const x = d.dashboards.find((y) => y.id === dashboard.id); if (x) x.is_shared = !x.is_shared; },
       (pm) => pm.from('dashboards').update({ is_shared: !dashboard.is_shared }).eq('id', dashboard.id), 'No se pudo cambiar');
-  const removeBoard = () =>
-    mutate((d) => { d.dashboards = d.dashboards.filter((x) => x.id !== dashboard.id); },
+  const removeBoard = () => {
+    if (!window.confirm(`¿Eliminar el tablero «${dashboard.name}» y todos sus widgets? No se puede deshacer.`)) return;
+    return mutate((d) => { d.dashboards = d.dashboards.filter((x) => x.id !== dashboard.id); },
       (pm) => pm.from('dashboards').delete().eq('id', dashboard.id), 'No se pudo eliminar el tablero').then((ok) => { if (ok) router.push('/tablero'); });
+  };
   const addFilter = (r: Rule) => setFilters((f) => [...f.filter((x) => x.k !== r.k), r]);
+  const peopleOpts = data.people.filter((p) => p.active).map((p) => p.display_name || p.full_name).sort((a, b) => a.localeCompare(b, 'es'));
+  const projectOpts = [...new Set(data.projects.map((p) => p.name))].sort((a, b) => a.localeCompare(b, 'es'));
+  const boardRules: Rule[] = [...filters,
+    ...(fPeople.length ? [{ k: PERSON_RULE, op: 'en', v: packNames(fPeople) }] : []),
+    ...(fProjects.length && !projectId ? [{ k: PROJECT_RULE, op: 'en', v: packNames(fProjects) }] : [])];
   const anySrc = (k: string) => (Object.keys(FIELDS) as SourceKey[]).find((s) => fieldOf(s, k)) || 'items';
 
   const tools = (
@@ -314,6 +324,9 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
       )}
       {canFork && !editing && <button type="button" className="pm-btn primary" onClick={() => void fork()}>Personalizar para este proyecto</button>}
       {!!dashboard.project_id && canEdit && !editing && <button type="button" className="pm-btn" onClick={() => void unfork()}>Volver al tablero común</button>}
+      {canEdit && !embedded && !dashboard.is_default && !isTemplate && (
+        <button type="button" className="pm-btn" style={{ color: 'var(--red)' }} onClick={() => void removeBoard()}><Icon d="M3 4.5h10M6.5 4.5V3h3v1.5M5 4.5l.5 8h5l.5-8" />Eliminar</button>
+      )}
       {canEdit && (
         <button type="button" className={`pm-btn ${editing ? 'primary' : ''}`} aria-pressed={editing} onClick={() => { setEditing((e) => !e); setSel(null); }}>
           {editing ? 'Listo' : isTemplate && projectId ? 'Editar el tablero común' : 'Personalizar'}
@@ -345,17 +358,19 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
           {tools}
         </div>
       )}
-      {filters.length > 0 && (
-        <div className="pm-fbar">
-          <span>Filtros del tablero:</span>
+      <div className="pm-fbar">
+        <MultiPill label="Personas" options={peopleOpts} value={fPeople} onChange={setFPeople} />
+        {!projectId && <MultiPill label="Proyectos" options={projectOpts} value={fProjects} onChange={setFProjects} />}
+        {filters.length > 0 && <span style={{ marginLeft: 6 }}>Filtros del tablero:</span>}
           {filters.map((f) => (
             <span key={f.k} className="pm-fchip">{ruleText(anySrc(f.k), f)}
               <button type="button" aria-label="Quitar filtro" onClick={() => setFilters((x) => x.filter((y) => y !== f))}>×</button>
             </span>
           ))}
-          <button type="button" className="pm-linkbtn" style={{ marginLeft: 'auto' }} onClick={() => setFilters([])}>Limpiar</button>
-        </div>
-      )}
+          {(filters.length > 0 || fPeople.length > 0 || fProjects.length > 0) && (
+            <button type="button" className="pm-linkbtn" style={{ marginLeft: 'auto' }} onClick={() => { setFilters([]); setFPeople([]); setFProjects([]); }}>Limpiar</button>
+          )}
+      </div>
       <div className="pm-board-body">
         <div ref={canvas} className={`pm-canvas ${editing ? 'is-editing' : ''} ${mobile ? 'is-mobile' : ''}`}
           style={{ ['--cw' as string]: `${cw + GAP}px`, ['--rh' as string]: `${rh + GAP}px`, ['--pad' as string]: `${PAD}px` }}
@@ -383,7 +398,7 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
                   )}
                 </div>
                 <div className="pm-cw-body">
-                  <QueryViz d={data} cfg={cfgOf(w)} projectId={projectId} board={filters} onPick={editing ? undefined : addFilter} />
+                  <QueryViz d={data} cfg={cfgOf(w)} projectId={projectId} board={boardRules} onPick={editing ? undefined : addFilter} />
                 </div>
                 {editing && canEdit && !mobile && <span className="pm-cw-rz" onPointerDown={(e) => startDrag(e, w, 'size')} aria-hidden="true" />}
               </section>
