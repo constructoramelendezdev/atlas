@@ -137,7 +137,9 @@ export function Th({ label, icon, sortKey, sort, onSort, width, onResize, sticky
           </span>
         )}
       </button>
-      <span role="separator" aria-orientation="vertical" aria-label={`Ajustar ancho de ${label}`} className={`pm-resize ${resizing ? 'on' : ''}`} onPointerDown={start} />
+      <span role="separator" aria-orientation="vertical" aria-label={`Ajustar ancho de ${label}`} aria-valuenow={Math.round(width)} aria-valuemin={80} aria-valuemax={800} tabIndex={0}
+        title="Flechas ← → para ajustar (Mayús: más rápido)" className={`pm-resize ${resizing ? 'on' : ''}`} onPointerDown={start}
+        onKeyDown={(e) => { if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault(); onResize(Math.max(80, Math.min(800, width + (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 48 : 16)))); }} />
     </th>
   );
 }
