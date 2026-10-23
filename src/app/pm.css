@@ -330,6 +330,10 @@ textarea.pm-input{height:auto;padding:8px 9px;resize:vertical;line-height:1.5}
 .pm-g-bar{position:absolute;top:7px;height:16px;border-radius:4px;display:flex;align-items:center;padding:0 6px;color:#fff;font-size:11px;text-decoration:none;overflow:hidden;min-width:4px}
 .pm-g-bar span{text-shadow:0 1px 2px rgba(0,0,0,.35)}
 .pm-g-bar:hover{filter:brightness(.92)}
+.pm-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.pm-cev.is-lifted{outline:2px solid var(--accent);outline-offset:1px;box-shadow:0 4px 12px rgba(0,0,0,.18)}
+.pm-cw:focus-visible,.pm-resize:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.pm-cw:focus-visible{outline-offset:-2px}
 .pm-g-ms{position:absolute;top:9px;width:12px;height:12px;transform:rotate(45deg);border-radius:2px}
 .pm-g-legend{display:flex;flex-wrap:wrap;gap:4px 14px;padding:8px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--ink-2);background:var(--bg)}
 .pm-g-legend span{display:inline-flex;align-items:center;gap:6px}
@@ -658,7 +662,3 @@ thead .pm-fc-person{z-index:3;color:var(--ink-3)}
 .pm-publist .dim{color:var(--ink-3)}
 .pm-relarea{display:grid;grid-template-columns:minmax(120px,180px) 1fr 70px 80px;gap:10px;align-items:center;font-size:12.5px;padding:4px 0}
 .pm-relarea i{display:block;height:8px;border-radius:0 4px 4px 0;background:var(--amber);min-width:2px}
-.pm-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.pm-cev.is-lifted{outline:2px solid var(--accent);outline-offset:1px;box-shadow:0 4px 12px rgba(0,0,0,.18)}
-.pm-cw:focus-visible,.pm-resize:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.pm-cw:focus-visible{outline-offset:-2px}
