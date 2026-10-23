@@ -244,6 +244,32 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('keydown', key, true);
   };
 
+  // Mover y cambiar de tamaño con teclado (con el widget enfocado en modo edición):
+  // flechas = mover 2 celdas; Mayús + flechas = cambiar el tamaño 2 celdas.
+  const keyBox = (e: React.KeyboardEvent, w: Widget) => {
+    if (e.target !== e.currentTarget || !editing || !canEdit || mobile) return;
+    const dir = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
+    if (!dir) return;
+    e.preventDefault(); setSel(w.id);
+    const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+    const base = layoutOf(widgets); const o = base.get(w.id)!;
+    const mode = e.shiftKey ? 'size' : 'move';
+    // Si el paso corto cae sobre otro widget, se prueban pasos más largos hasta que quepa o se intercambie.
+    let next: Layout | null = null; let touched = false;
+    for (let S = 2; S <= 24 && !next; S += 2) {
+      const box: Box = mode === 'size'
+        ? { ...o, w: clamp(o.w + dir[0] * S, MIN, N - o.x), h: clamp(o.h + dir[1] * S, MIN, N - o.y) }
+        : { ...o, x: clamp(o.x + dir[0] * S, 0, N - o.w), y: clamp(o.y + dir[1] * S, 0, N - o.h) };
+      if (box.x === o.x && box.y === o.y && box.w === o.w && box.h === o.h) break;
+      touched = true;
+      next = resolve(base, w.id, box, mode) || swapInto(base, w.id, box);
+    }
+    if (!touched) { toast('Llegó al borde del lienzo.'); return; }
+    if (!next) { toast('No hay espacio para moverlo hacia allá.'); return; }
+    pushUndo(mode === 'move' ? 'mover widget' : 'redimensionar widget', () => void saveLayout(base));
+    void saveLayout(next);
+  };
+
   if (!data) return null;
   const selected = widgets.find((w) => w.id === sel) || null;
   const boards = data.dashboards.filter((b) => b.scope !== 'project' && !b.project_id);
@@ -345,7 +371,8 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
             const style = mobile ? { height: Math.max(180, w.h * 14) } : drag?.id === w.id ? drag.ghost : px(box);
             return (
               <section key={w.id} className={`pm-cw ${sel === w.id && editing ? 'is-sel' : ''} ${drag?.id === w.id ? 'is-drag' : ''} ${focus === w.id ? 'is-focus' : ''}`}
-                style={style} aria-label={w.title || 'Widget'} onClick={() => editing && setSel(w.id)}>
+                style={style} aria-label={w.title || 'Widget'} onClick={() => editing && setSel(w.id)}
+                {...(editing && canEdit && !mobile ? { tabIndex: 0, onKeyDown: (e: React.KeyboardEvent) => keyBox(e, w), 'aria-keyshortcuts': 'ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown', title: 'Flechas: mover · Mayús + flechas: cambiar tamaño' } : {})}>
                 <div className="pm-cw-head" onPointerDown={(e) => startDrag(e, w, 'move')}>
                   <h2 className="truncate">{w.title || 'Sin título'}</h2>
                   {editing && canEdit && (

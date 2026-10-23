@@ -55,6 +55,24 @@ export function makeOps({ pmc, L, project, items, modules, picked, setPicked, an
       anchor.current = w.id; setPicked(new Set()); onSelect(w.id);
     },
     clear() { setPicked(new Set()); },
+    // Espacio: marca o desmarca la fila (como Ctrl+clic); con varias marcadas aparece la barra para moverlas.
+    toggle(w: WorkItem) {
+      const n = new Set(picked);
+      if (n.has(w.id)) n.delete(w.id); else n.add(w.id);
+      anchor.current = w.id; setPicked(n);
+    },
+    // Alt+↑/↓: sube o baja la fila un lugar entre sus hermanas (equivale a arrastrarla).
+    reorder(w: WorkItem, dir: -1 | 1) {
+      const sibs = siblings(w);
+      const i = sibs.findIndex((x) => x.id === w.id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= sibs.length) { toast(dir < 0 ? 'Ya es la primera de su nivel.' : 'Ya es la última de su nivel.'); return Promise.resolve(); }
+      const order = sibs.map((x) => x.id);
+      [order[i], order[j]] = [order[j], order[i]];
+      // se renumera el nivel completo: así tampoco falla cuando varias filas comparten el mismo sort_order
+      const patches = order.map((id, k) => ({ id, sort_order: k + 1 })).filter((p) => byId.get(p.id)!.sort_order !== p.sort_order);
+      return apply(patches, 'No se pudo reordenar', `${code(w)} ${dir < 0 ? 'subió' : 'bajó'} un lugar`);
+    },
     // Tab: la fila pasa a ser hija de la fila anterior de su mismo nivel. Shift+Tab: sube un nivel.
     indent(ids: string[], dir: 1 | -1) {
       const ws = ids.map((id) => byId.get(id)).filter((w): w is WorkItem => !!w)

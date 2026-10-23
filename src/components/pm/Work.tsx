@@ -65,6 +65,9 @@ export function CalendarView({ items, storageKey }: { items: WorkItem[]; storage
   const [cur, setCur] = useState(() => new Date());
   const [over, setOver] = useState<string | null>(null);
   const [more, setMore] = useState<string | null>(null);
+  // Mover con teclado: Espacio levanta la tarjeta, las flechas eligen el día, Espacio la suelta y Esc cancela.
+  const [lift, setLift] = useState<{ id: string; day: string } | null>(null);
+  const [said, setSaid] = useState('');
   const pids = useMemo(() => [...new Set(items.map((w) => w.project_id))].sort(), [items]);
   const byDay = useMemo(() => {
     const m = new Map<string, WorkItem[]>();
@@ -88,14 +91,36 @@ export function CalendarView({ items, storageKey }: { items: WorkItem[]; storage
       toast(`${itemTitle(w)} → ${fmtDate(day)}`, () => void pmc.saveRow('work_items', id, { target_date: prev }, 'No se pudo deshacer'));
     }
   };
+  const addDays = (ds: string, n: number) => iso(addD(new Date(`${ds}T12:00:00`), n));
+  const chipKey = (e: React.KeyboardEvent, w: WorkItem) => {
+    if (w.class === 'epic' || !w.target_date) return;
+    const name = itemTitle(w);
+    if (!lift || lift.id !== w.id) {
+      if (e.key !== ' ') return;
+      e.preventDefault(); setLift({ id: w.id, day: w.target_date }); setOver(w.target_date);
+      setSaid(`${name} levantada en ${fmtDate(w.target_date)}. Flechas izquierda y derecha cambian un día, arriba y abajo una semana. Espacio la suelta, Escape cancela.`);
+      return;
+    }
+    const step: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+    if (step[e.key]) { e.preventDefault(); const day = addDays(lift.day, step[e.key]); setLift({ id: w.id, day }); setOver(day); setSaid(`Destino: ${fmtDate(day)}`); return; }
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault(); const day = lift.day; setLift(null); setOver(null);
+      setSaid(day === w.target_date ? `${name} se queda en ${fmtDate(day)}` : `${name} movida a ${fmtDate(day)}`);
+      void move(w.id, day).then(() => window.setTimeout(() => document.querySelector<HTMLElement>(`[data-cev="${w.id}"]`)?.focus(), 80));
+      return;
+    }
+    if (e.key === 'Escape') { e.preventDefault(); setLift(null); setOver(null); setSaid('Movimiento cancelado'); }
+  };
   const chip = (w: WorkItem, wide = false) => {
     const done = DONE.includes(L.groupOf(w.state_id));
     const p = data.projects.find((x) => x.id === w.project_id);
     return (
-      <Link key={w.id} href={`/proyectos/${w.project_id}?item=${w.id}`} draggable={w.class !== 'epic'}
+      <Link key={w.id} href={`/proyectos/${w.project_id}?item=${w.id}`} draggable={w.class !== 'epic'} data-cev={w.id}
+        onKeyDown={(e) => chipKey(e, w)} onBlur={() => { if (lift?.id === w.id) { setLift(null); setOver(null); } }}
+        aria-roledescription={w.class !== 'epic' && w.target_date ? 'tarjeta movible' : undefined} aria-keyshortcuts={w.class !== 'epic' ? 'Space' : undefined}
         onDragStart={(e) => { e.dataTransfer.setData('text/x-item', w.id); e.dataTransfer.effectAllowed = 'move'; }}
-        className={`pm-cev ${done ? 'is-done' : ''} ${wide ? 'wide' : ''}`} style={{ ['--c' as string]: projectColor(w.project_id, pids) }}
-        title={`${p?.identifier}-${w.sequence_id} ${itemTitle(w)} · ${p?.name}`}>
+        className={`pm-cev ${done ? 'is-done' : ''} ${wide ? 'wide' : ''} ${lift?.id === w.id ? 'is-lifted' : ''}`} style={{ ['--c' as string]: projectColor(w.project_id, pids) }}
+        title={`${p?.identifier}-${w.sequence_id} ${itemTitle(w)} · ${p?.name}${w.class !== 'epic' ? ' · Espacio: mover la fecha con el teclado' : ''}`}>
         <StateIcon group={L.groupOf(w.state_id)} size={11} />
         <span className="truncate">{itemTitle(w)}</span>
         {wide && <span className="pm-cev-p truncate">{p?.name}</span>}
@@ -158,13 +183,14 @@ export function CalendarView({ items, storageKey }: { items: WorkItem[]; storage
         <button type="button" className="pm-icon-btn" aria-label="Anterior" onClick={() => nav(-1)}><Icon d="M10 4L6 8l4 4" /></button>
         <button type="button" className="pm-icon-btn" aria-label="Siguiente" onClick={() => nav(1)}><Icon d="M6 4l4 4-4 4" /></button>
         <h2 aria-live="polite">{label}</h2>
-        <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>Arrastra una tarjeta a otro día para cambiar su fecha vigente.</span>
+        <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>Arrastra una tarjeta a otro día para cambiar su fecha vigente (con teclado: Espacio, flechas y Espacio).</span>
         <div className="pm-chips" style={{ marginLeft: 'auto' }} role="group" aria-label="Vista">
           <button type="button" className="pm-chip" aria-pressed={mode === 'month'} onClick={() => setM('month')}>Mes</button>
           <button type="button" className="pm-chip" aria-pressed={mode === 'week'} onClick={() => setM('week')}>Semana</button>
         </div>
       </div>
       {body}
+      <div className="pm-sr" role="status" aria-live="assertive">{said}</div>
       {pids.length > 1 && pids.length <= 12 && (
         <div className="pm-cal-legend">
           {pids.map((id) => <span key={id}><i style={{ background: projectColor(id, pids) }} />{data.projects.find((p) => p.id === id)?.name}</span>)}

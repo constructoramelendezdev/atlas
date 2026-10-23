@@ -174,10 +174,19 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
                 draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', w.id); e.dataTransfer.effectAllowed = 'move'; setDragId(w.id); }}
                 onDragEnd={() => { setDragId(null); setOver(null); }}
                 {...dropProps(w.id, () => (epic && dragId !== w.id ? { parent: w.id } : { parent: w.parent_id, before: w }))}
-                title={epic ? 'Arrastra ítems aquí para incluirlos en el capítulo' : undefined}
+                title={epic ? 'Arrastra ítems aquí para incluirlos en el capítulo' : undefined} aria-keyshortcuts="Space Alt+ArrowUp Alt+ArrowDown Tab Shift+Tab" aria-description="Espacio: seleccionar. Flechas: recorrer filas. Alt y flechas: reordenar. Tab o Mayús+Tab: cambiar de nivel."
                 onClick={(e) => ops.click(e, w)} onKeyDown={(e) => {
                   if (e.target !== e.currentTarget) return;
+                  const rows = () => [...document.querySelectorAll<HTMLElement>('.pm-row[data-id]')];
                   if (e.key === 'Enter') onSelect(w.id);
+                  if (e.key === ' ') { e.preventDefault(); ops.toggle(w); }
+                  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.altKey) {
+                    e.preventDefault(); const r = rows(); const i = r.indexOf(e.currentTarget as HTMLElement); r[i + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+                  }
+                  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.altKey) {
+                    e.preventDefault(); const id = w.id;
+                    void ops.reorder(w, e.key === 'ArrowDown' ? 1 : -1).then(() => window.setTimeout(() => document.querySelector<HTMLElement>(`.pm-row[data-id="${id}"]`)?.focus(), 60));
+                  }
                   if (e.key === 'Tab') { e.preventDefault(); ops.indent(picked.has(w.id) ? [...picked] : [w.id], e.shiftKey ? -1 : 1); }
                   if (e.key === 'Escape') ops.clear();
                 }} aria-pressed={selected === w.id} aria-selected={picked.has(w.id)}>
