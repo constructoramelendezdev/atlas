@@ -298,7 +298,7 @@ export default function GanttView({ projectId }: { projectId?: string }) {
                             <Link href={r._href || '#'} className="pm-g-ms" style={{ left: x0 - 6, background: colorOf(r) }} aria-label={`${r.title}, ${fmtDate(s)}`}
                               onMouseMove={(ev) => setTip({ x: ev.clientX, y: ev.clientY, r })} onMouseLeave={() => setTip(null)} />
                           ) : (
-                            <Link href={r._href || '#'} className="pm-g-bar" style={{ left: x0, width: Math.max(4, x1 - x0), background: r.class === 'Capítulo' ? 'var(--ink)' : colorOf(r), ...(r.class === 'Capítulo' ? { height: 8, top: 11 } : {}) }} aria-label={`${r.title}, ${fmtDate(s)} a ${fmtDate(e)}`}
+                            <Link href={r._href || '#'} className="pm-g-bar" style={{ left: x0, width: Math.max(4, x1 - x0), background: r.class === 'Capítulo' ? 'var(--ink)' : colorOf(r), ...(r.class === 'Capítulo' ? { height: 8, top: 11 } : {}), ...(r.critical === 'Sí' ? { boxShadow: '0 0 0 2px var(--red)' } : {}) }} aria-label={`${r.title}, ${fmtDate(s)} a ${fmtDate(e)}`}
                               onMouseMove={(ev) => setTip({ x: ev.clientX, y: ev.clientY, r })} onMouseLeave={() => setTip(null)}>
                             </Link>
                           )}
@@ -319,7 +319,8 @@ export default function GanttView({ projectId }: { projectId?: string }) {
           return <span key={c}><i style={{ background: sem || (c === 'Sin valor' || i >= CAT.length ? OTHER : CAT[i]) }} />{c}</span>;
         })}
         {colorVals.length > CAT.length && <span><i style={{ background: OTHER }} />Otros</span>}
-        <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ width: 2, height: 12, background: 'var(--accent)', borderRadius: 0 }} />Hoy</span>
+        {rows.some((r) => r.critical === 'Sí') && <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ width: 16, height: 10, borderRadius: 3, background: 'transparent', boxShadow: '0 0 0 2px var(--red)' }} />Ruta crítica</span>}
+        <span style={{ marginLeft: rows.some((r) => r.critical === 'Sí') ? 0 : 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ width: 2, height: 12, background: 'var(--accent)', borderRadius: 0 }} />Hoy</span>
       </div>
       {tip && (
         <div className="pm-tip" style={{ left: Math.min(tip.x + 12, window.innerWidth - 260), top: tip.y + 14 }}>

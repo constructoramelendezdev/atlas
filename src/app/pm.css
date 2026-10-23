@@ -658,3 +658,6 @@ thead .pm-fc-person{z-index:3;color:var(--ink-3)}
 .pm-publist .dim{color:var(--ink-3)}
 .pm-relarea{display:grid;grid-template-columns:minmax(120px,180px) 1fr 70px 80px;gap:10px;align-items:center;font-size:12.5px;padding:4px 0}
 .pm-relarea i{display:block;height:8px;border-radius:0 4px 4px 0;background:var(--amber);min-width:2px}
+.pm-float{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-2)}
+.pm-float.is-crit{color:var(--red)}
+.pm-crit-chip{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:9px;font-size:10.5px;font-weight:600;color:var(--red);border:1px solid var(--red);white-space:nowrap}

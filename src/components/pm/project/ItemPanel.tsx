@@ -138,6 +138,17 @@ export function ItemPanel({ w, project, modules, items, pmc, L, onClose }: { w: 
               {w.published_version ? <><b className="mono">V{w.published_version}</b>{fmtDate(w.published_target, true)}</> : 'sin publicar'}
             </span>
           </>)}
+          {pmc.data?.critical.get(w.id) && (() => {
+            const c = pmc.data!.critical.get(w.id)!;
+            return (<>
+              <span title="Cuántos días hábiles puede atrasarse sin mover la entrega final del proyecto (según los vínculos entre ítems)">Holgura</span>
+              <span className={`pm-float ${c.is_critical ? 'is-crit' : ''}`}>
+                {c.is_critical ? <b>Ruta crítica</b> : null}
+                <span className="mono">{c.float_wd} d háb.</span>
+                {(c.float_wd ?? 0) < 0 && <span title="Las fechas actuales no respetan un vínculo con una predecesora"> · revisa vínculos</span>}
+              </span>
+            </>);
+          })()}
           <span>Entrega real</span>
           <DateField size="sm" className="pm-sel-block" value={w.actual_end} ariaLabel="Entrega real"
             onChange={(v2) => { if (v2 !== w.actual_end) void upd({ actual_end: v2 }); }} />

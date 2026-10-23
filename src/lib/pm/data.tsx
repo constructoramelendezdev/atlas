@@ -38,6 +38,7 @@ export interface WorkItem {
   sheets_delivered: number | null; sheets_changed: number | null; original_target: string | null; published_target: string | null; published_version: number; published_drift_wd: number | null;
   sort_order: number; created_at: string; updated_at: string; standard_workdays: number | null; duration_workdays: number | null;
 }
+export interface CriticalInfo { work_item_id: string; project_id: string; late_finish: string | null; float_wd: number | null; is_critical: boolean }
 export interface Deliverable { work_item_id: string; committed_due: string | null; sheets_planned: number | null; sheets_delivered: number | null; sheets_changed: number | null }
 export interface Assignment { id: string; project_id: string; module_id: string | null; person_id: string; allocation_pct: number; start_date: string | null; end_date: string | null; status: string; notes: string | null }
 export interface Dashboard { id: string; name: string; owner_id: string | null; is_shared: boolean; is_default: boolean; sort_order: number; scope: 'workspace' | 'project'; project_id: string | null }
@@ -86,6 +87,8 @@ export interface PmData {
   releaseItems: ReleaseItem[];
   /** Fechas, duración y variación en días hábiles calculadas por la base (pm.v_item_schedule). */
   schedule: Map<string, ItemSchedule>;
+  /** Holgura y ruta crítica por ítem abierto (pm.critical_path). */
+  critical: Map<string, CriticalInfo>;
   favorites: Set<string>; // `${entity}:${id}`
   notifications: Notification[];
   me: Person | null;
@@ -149,7 +152,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
   const wsId = ws.id as string;
   const { data: auth } = await sb.auth.getUser();
 
-  const [teams, states, lookups, macros, mtypes, projects, modules, items, delivs, assignees, people, roles, members, asg, tpls, versions, cals, cx, dashes, widgets, snaps, itypes, sched, favs, notifs, rels, relItems] =
+  const [teams, states, lookups, macros, mtypes, projects, modules, items, delivs, assignees, people, roles, members, asg, tpls, versions, cals, cx, dashes, widgets, snaps, itypes, sched, favs, notifs, rels, relItems, crit] =
     await Promise.all([
       q(pm.from('teams').select('id').eq('workspace_id', wsId).limit(1)),
       q<State>(pm.from('states').select('id,scope,name,group,color,sequence,is_default').eq('workspace_id', wsId).order('sequence')),
@@ -181,6 +184,8 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
       q<Notification>(pm.from('notifications').select('id,kind,work_item_id,project_id,actor_id,comment_id,title,snippet,read_at,created_at').order('created_at', { ascending: false }).limit(300)),
       all<DateRelease>((a, b) => pm.from('date_releases').select('id,project_id,module_id,number,kind,area_id,reason,published_by,created_at').order('id').range(a, b), 'publicaciones', truncated),
       all<ReleaseItem>((a, b) => pm.from('date_release_items').select('release_id,work_item_id,version,start_date,target_date,prev_target,delta_wd,drift_wd').order('release_id').order('work_item_id').range(a, b), 'versiones', truncated),
+      // Si la función aún no existe (migración sin aplicar) o falla, el resto de la app sigue funcionando.
+      all<CriticalInfo>((a, b) => pm.rpc('critical_path').order('work_item_id').range(a, b), 'ruta crítica', truncated).catch(() => [] as CriticalInfo[]),
     ]);
 
   const cal = cals.find((c) => c.is_default) || cals[0];
@@ -225,6 +230,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
     releases: rels.filter((r) => liveProjects.has(r.project_id)).sort((a, b) => a.created_at.localeCompare(b.created_at)),
     releaseItems: relItems,
     schedule: new Map(sched.map((x) => [x.work_item_id, x])),
+    critical: new Map(crit.map((x) => [x.work_item_id, x])),
     favorites: new Set(favs.map((f) => `${f.entity}:${f.entity_id}`)),
     notifications: notifs,
     me: people.find((p) => p.auth_id && p.auth_id === auth.user?.id) || null,
@@ -341,10 +347,11 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
   const refreshProject = useCallback<Ctx['refreshProject']>(async (projectId) => {
     if (!sb) return;
     const pm = sb.schema('pm');
-    const [{ data: its }, { data: mods }, { data: sch }] = await Promise.all([
+    const [{ data: its }, { data: mods }, { data: sch }, { data: crit }] = await Promise.all([
       pm.from('work_items').select('id,start_date,target_date,actual_start,actual_end,updated_at,duration_workdays,original_target,published_target,published_version,published_drift_wd').eq('project_id', projectId).is('deleted_at', null),
       pm.from('modules').select('id,start_date,target_date,actual_start,actual_end,updated_at').eq('project_id', projectId).is('deleted_at', null),
       pm.from('v_item_schedule').select('work_item_id,planned,duration_wd,variance_wd,late_wd').in('work_item_id', (dataRef.current?.items || []).filter((w) => w.project_id === projectId).map((w) => w.id)),
+      Promise.resolve(pm.rpc('critical_path', { p_project: projectId })).then((r) => (r.error ? { data: null } : r)),
     ]);
     setData((d) => {
       if (!d) return d;
@@ -352,8 +359,13 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
       const mm = new Map((mods || []).map((x: any) => [x.id, x]));
       const schedule = new Map(d.schedule);
       (sch || []).forEach((x: any) => schedule.set(x.work_item_id, x));
+      const critical = new Map(d.critical);
+      if (crit) {
+        [...critical.values()].forEach((x) => { if (x.project_id === projectId) critical.delete(x.work_item_id); });
+        (crit as CriticalInfo[]).forEach((x) => critical.set(x.work_item_id, x));
+      }
       return {
-        ...d, schedule,
+        ...d, schedule, critical,
         items: d.items.map((w) => (im.has(w.id) ? { ...w, ...(im.get(w.id) as object) } : w)),
         modules: d.modules.map((m) => (mm.has(m.id) ? { ...m, ...(mm.get(m.id) as object) } : m)),
       };
