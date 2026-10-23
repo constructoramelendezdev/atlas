@@ -469,11 +469,28 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     if (err) toast(`No se pudo marcar: ${err.message}`);
   }, [sb, toast]);
 
-  // La bandeja se refresca cada minuto mientras la pestaña está visible.
+  // Avisos en tiempo real (Supabase Realtime sobre pm.notifications; la RLS deja pasar solo los propios).
+  // Si el canal no conecta, la bandeja vuelve a consultarse cada minuto; con el canal activo basta un
+  // repaso cada 5 minutos por si se perdió algún evento.
+  const meId = data?.me?.id ?? null;
+  const [live, setLive] = useState(false);
   useEffect(() => {
-    const t = window.setInterval(() => { if (document.visibilityState === 'visible') void refreshNotifications(); }, 60000);
+    if (!sb || !meId) return;
+    let t: number | undefined;
+    const bump = () => { window.clearTimeout(t); t = window.setTimeout(() => void refreshNotifications(), 400); };
+    const ch = sb.channel(`pm-notifications-${meId}`)
+      .on('postgres_changes', { event: '*', schema: 'pm', table: 'notifications', filter: `recipient_id=eq.${meId}` }, bump)
+      .subscribe((status) => {
+        const ok = status === 'SUBSCRIBED';
+        setLive(ok);
+        if (ok) bump(); // al (re)conectar, se ponen al día los que llegaron mientras tanto
+      });
+    return () => { window.clearTimeout(t); setLive(false); void sb.removeChannel(ch); };
+  }, [sb, meId, refreshNotifications]);
+  useEffect(() => {
+    const t = window.setInterval(() => { if (document.visibilityState === 'visible') void refreshNotifications(); }, live ? 300000 : 60000);
     return () => window.clearInterval(t);
-  }, [refreshNotifications]);
+  }, [refreshNotifications, live]);
 
   const value = useMemo(() => ({ data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject, toggleFavorite, refreshNotifications, markRead, undo }),
     [data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject, toggleFavorite, refreshNotifications, markRead, undo]);
