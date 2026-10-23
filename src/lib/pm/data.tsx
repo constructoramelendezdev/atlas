@@ -38,7 +38,7 @@ export interface WorkItem {
   sheets_delivered: number | null; sheets_changed: number | null; original_target: string | null; published_target: string | null; published_version: number; published_drift_wd: number | null;
   sort_order: number; created_at: string; updated_at: string; standard_workdays: number | null; duration_workdays: number | null;
 }
-export interface Deliverable { work_item_id: string; committed_due: string | null; sheets_planned: number | null; sheets_delivered: number | null; sheets_changed: number | null }
+export interface Deliverable { work_item_id: string; sheets_planned: number | null }
 export interface Assignment { id: string; project_id: string; module_id: string | null; person_id: string; allocation_pct: number; start_date: string | null; end_date: string | null; status: string; notes: string | null }
 export interface Dashboard { id: string; name: string; owner_id: string | null; is_shared: boolean; is_default: boolean; sort_order: number; scope: 'workspace' | 'project'; project_id: string | null }
 export type WidgetType = 'kpi' | 'bar' | 'list' | 'capacity' | 'trend' | 'query';
@@ -161,7 +161,7 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
       all<Module>((a, b) => pm.from('modules').select('id,project_id,module_type_id,iteration,name,state_id,lead_id,start_date,target_date,actual_start,actual_end,sort_order,duration_factor,updated_at').is('deleted_at', null).order('id').range(a, b), 'etapas', truncated),
       all<WorkItem>((a, b) => pm.from('work_items').select('id,project_id,module_id,parent_id,sequence_id,class,name,description,state_id,priority,start_date,target_date,actual_start,actual_end,progress,sheets_delivered,sheets_changed,original_target,published_target,published_version,published_drift_wd,sort_order,created_at,updated_at,standard_workdays,duration_workdays')
         .is('deleted_at', null).order('id').range(a, b), 'ítems', truncated),
-      all<Deliverable>((a, b) => pm.from('deliverable_details').select('work_item_id,committed_due,sheets_planned,sheets_delivered,sheets_changed').order('work_item_id').range(a, b), 'entregables', truncated),
+      all<Deliverable>((a, b) => pm.from('deliverable_details').select('work_item_id,sheets_planned').order('work_item_id').range(a, b), 'entregables', truncated),
       all((a, b) => pm.from('work_item_assignees').select('work_item_id,person_id,kind').order('work_item_id').order('person_id').range(a, b), 'asignados', truncated),
       q<Person>(pm.from('people').select('id,full_name,display_name,email,role_id,capacity_pct,color,active,auth_id').order('full_name')),
       q<Role>(pm.from('roles').select('id,name').eq('workspace_id', wsId).eq('active', true).order('sort_order')),
