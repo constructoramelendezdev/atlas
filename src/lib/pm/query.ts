@@ -204,11 +204,10 @@ export function buildRows(d: PmData, src: SourceKey, projectId?: string | null):
       const stage = mt?.name ?? null;
       const g = groupOf(w.state_id);
       const done = DONE.includes(g);
-      const deliv = d.deliverables.get(w.id);
       const people = d.assignees.get(w.id) || [];
       const support = d.support.get(w.id) || [];
       const owner = people[0] ?? null;
-      const committed = w.original_target ?? deliv?.committed_due ?? null;
+      const committed = w.original_target ?? null;
       const plan = committed || w.target_date;
       const ontime = w.actual_end ? (plan ? (w.actual_end <= plan ? 'A tiempo' : 'Tarde') : 'Sin fecha planeada') : null;
       const sch = d.schedule.get(w.id);

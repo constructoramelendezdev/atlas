@@ -2,7 +2,7 @@
 
 // Versiones del cronograma: compara dos fuentes — la V1 (fin original), lo
 // publicado, una publicación concreta, el cronograma vigente, las fechas reales
-// o una foto guardada — ítem por ítem, con la diferencia en días hábiles y un
+// — ítem por ítem, con la diferencia en días hábiles y un
 // Gantt superpuesto. Abajo, el registro de publicaciones y los cambios por área.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -13,32 +13,22 @@ import { fmtDate } from '../DateField';
 import { CLASS_LABEL, type Lk, type Pm } from './shared';
 import { areaName, PublishDates, canPublish, isPending } from './Releases';
 
-interface Baseline { id: string; module_id: string | null; number: number; name: string; reason: string | null; created_by: string | null; created_at: string }
 type Dates = { s: string | null; e: string | null; dur?: number | null };
-type Src = string; // 'current' | 'actual' | 'v1' | 'published' | 'rel:<id>' | baseline id
+type Src = string; // 'current' | 'actual' | 'v1' | 'published' | 'rel:<id>'
 
 const DAY = 864e5;
 const t = (d: string) => Date.parse(d + 'T00:00:00Z');
 
 export function Versions({ project, modules, items, pmc, L }: { project: Project; modules: Module[]; items: WorkItem[]; pmc: Pm; L: Lk }) {
   const { sb, data } = pmc;
-  const [list, setList] = useState<Baseline[] | null>(null);
   const [a, setA] = useState<Src>('v1');
   const [b, setB] = useState<Src>('published');
   const [stage, setStage] = useState('');
   const [show, setShow] = useState<'changed' | 'all'>('changed');
-  const [snap, setSnap] = useState<Record<string, Map<string, Dates>>>({});
   const [ghosts, setGhosts] = useState<Map<string, { name: string; sequence_id: number; module_id: string | null; class: string }>>(new Map());
   const [wd, setWd] = useState<Map<string, number | null>>(new Map());
   const [publishing, setPublishing] = useState(false);
   const pm = useMemo(() => sb?.schema('pm'), [sb]);
-
-  const loadList = useCallback(async () => {
-    if (!pm) return;
-    const r = await pm.from('baselines').select('id,module_id,number,name,reason,created_by,created_at').eq('project_id', project.id).order('number', { ascending: false });
-    const rows = (r.data || []) as Baseline[];
-    setList(rows);
-  }, [pm, project.id]);
 
   // Publicaciones del proyecto (de la más antigua a la más nueva) y sus versiones.
   const releases = useMemo(() => (data?.releases || []).filter((r) => r.project_id === project.id), [data, project.id]);
@@ -56,21 +46,6 @@ export function Versions({ project, modules, items, pmc, L }: { project: Project
     });
     return out as Map<string, Dates>;
   }, [releases, relItems]);
-  useEffect(() => { void loadList(); }, [loadList]);
-
-  // Carga los ítems de las versiones elegidas (una vez por versión).
-  useEffect(() => {
-    if (!pm) return;
-    [a, b].filter((s) => s && !['current', 'actual', 'v1', 'published'].includes(s) && !s.startsWith('rel:') && !snap[s]).forEach(async (id) => {
-      const out = new Map<string, Dates>();
-      for (let from = 0; ; from += 1000) {
-        const r = await pm.from('baseline_items').select('work_item_id,start_date,target_date,duration_workdays').eq('baseline_id', id).order('work_item_id').range(from, from + 999);
-        (r.data || []).forEach((x) => { if (x.start_date || x.target_date) out.set(x.work_item_id, { s: x.start_date, e: x.target_date, dur: x.duration_workdays }); });
-        if (!r.data || r.data.length < 1000) break;
-      }
-      setSnap((m) => ({ ...m, [id]: out }));
-    });
-  }, [a, b, pm, snap]);
 
   const dates = useCallback((src: Src): Map<string, Dates> | null => {
     if (src === 'current') return new Map(items.filter((w) => w.start_date || w.target_date).map((w) => [w.id, { s: w.start_date, e: w.target_date, dur: w.duration_workdays }]));
@@ -78,8 +53,8 @@ export function Versions({ project, modules, items, pmc, L }: { project: Project
     if (src === 'v1') return asOf(null, true);
     if (src === 'published') return asOf(null);
     if (src.startsWith('rel:')) { const r = releases.find((x) => x.id === src.slice(4)); return r ? asOf(r.number) : null; }
-    return snap[src] || null;
-  }, [items, snap, asOf, releases]);
+    return null;
+  }, [items, asOf, releases]);
 
   const A = useMemo(() => (a ? dates(a) : null), [a, dates]);
   const B = useMemo(() => dates(b), [b, dates]);
@@ -147,14 +122,13 @@ export function Versions({ project, modules, items, pmc, L }: { project: Project
   const relLabel = (r: (typeof releases)[number]) => `P${r.number} · ${r.kind === 'initial' ? 'Versión inicial' : areaName(data, r.area_id) || 'Primeras fechas'}`;
   const srcLabel = (s: Src) => s === 'current' ? 'Vigente (trabajo)' : s === 'actual' ? 'Real (entregas)' : s === 'v1' ? 'Original (V1)' : s === 'published' ? 'Publicado (última versión)'
     : s.startsWith('rel:') ? (() => { const r = releases.find((x) => x.id === s.slice(4)); return r ? `Publicado hasta ${relLabel(r)}` : '…'; })()
-    : (() => { const v = list?.find((x) => x.id === s); return v ? `Foto ${v.number} · ${v.name}` : '…'; })();
+    : '…';
   const options = [
     { value: 'v1', label: 'Original (V1)', hint: 'primer fin publicado', group: 'Publicado' },
     { value: 'published', label: 'Publicado (última versión)', hint: 'lo socializado hoy', group: 'Publicado' },
     ...[...releases].reverse().map((r) => ({ value: `rel:${r.id}`, label: `Hasta ${relLabel(r)}`, hint: fmtDate(r.created_at.slice(0, 10), false), group: 'Publicaciones' })),
     { value: 'current', label: 'Vigente (trabajo)', hint: 'fechas actuales, publicadas o no', group: 'Cronograma' },
     { value: 'actual', label: 'Real (entregas)', hint: 'inicio y fin reales', group: 'Cronograma' },
-    ...(list || []).map((v) => ({ value: v.id, label: `Foto ${v.number} · ${v.name}`, hint: fmtDate(v.created_at.slice(0, 10), false), group: 'Fotos guardadas' })),
   ];
   const pendingCount = items.filter(isPending).length;
 
@@ -270,7 +244,6 @@ export function Versions({ project, modules, items, pmc, L }: { project: Project
           </table>
           {!visible.length && <Empty title="No hay diferencias">Las dos fuentes tienen las mismas fechas{stage ? ' en esta etapa' : ''}.</Empty>}
           <ReleaseLog releases={releases} relItems={relItems} modules={modules} L={L} pmc={pmc} onPick={(id) => { setA(`rel:${id}`); setB('published'); }} />
-          <VersionList list={list || []} modules={modules} L={L} people={(id) => personName(L.person.get(id || ''))} />
         </div>
       )}
       {publishing && <PublishDates project={project} modules={modules} items={items} pmc={pmc} L={L} onClose={() => setPublishing(false)} />}
@@ -285,32 +258,6 @@ function Kpi({ label, value, sub, tone }: { label: string; value: React.ReactNod
       <b style={{ color: tone === 'bad' ? 'var(--red)' : tone === 'good' ? 'var(--green)' : undefined }}>{value}</b>
       {sub && <span className="s">{sub}</span>}
     </div>
-  );
-}
-
-function VersionList({ list, modules, L, people }: { list: Baseline[]; modules: Module[]; L: Lk; people: (id: string | null) => string }) {
-  if (!list.length) return null;
-  return (
-    <section style={{ padding: '20px 20px 32px' }}>
-      <h2 style={{ fontSize: 13, fontWeight: 600, margin: '0 0 2px' }}>Fotos guardadas</h2>
-      <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--ink-3)' }}>Copias completas del cronograma tomadas antes de existir las publicaciones (o al crear una etapa desde plantilla). Sirven para comparar, pero no cuentan como versiones.</p>
-      <div className="pm-list" style={{ maxWidth: 900 }}>
-        {list.map((v) => {
-          const m = modules.find((x) => x.id === v.module_id);
-          return (
-            <div key={v.id} className="pm-list-row" style={{ alignItems: 'baseline' }}>
-              <b className="mono" style={{ width: 34 }}>F{v.number}</b>
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <span>{v.name}</span>
-                {v.reason && <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-3)' }}>{v.reason}</span>}
-              </span>
-              <span style={{ fontSize: 12, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>{m ? L.moduleName(m) : 'Todo el proyecto'}</span>
-              <span style={{ fontSize: 12, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>{fmtDate(v.created_at.slice(0, 10))}{v.created_by ? ` · ${people(v.created_by)}` : ''}</span>
-            </div>
-          );
-        })}
-      </div>
-    </section>
   );
 }
 
