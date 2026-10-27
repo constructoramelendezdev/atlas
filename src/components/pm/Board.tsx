@@ -19,6 +19,7 @@ import { Field, Icon, Modal } from './ui';
 import { Select } from './Select';
 import { DateField } from './DateField';
 import { FavStar } from './Social';
+import { WidgetBoundary } from './WidgetBoundary';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const N = 48, GAP = 6, PAD = 8, MIN = 3;
@@ -398,7 +399,9 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
                   )}
                 </div>
                 <div className="pm-cw-body">
-                  <QueryViz d={data} cfg={cfgOf(w)} projectId={projectId} board={boardRules} onPick={editing ? undefined : addFilter} />
+                  <WidgetBoundary resetKey={JSON.stringify(w.config)}>
+                    <QueryViz d={data} cfg={cfgOf(w)} projectId={projectId} board={boardRules} onPick={editing ? undefined : addFilter} />
+                  </WidgetBoundary>
                 </div>
                 {editing && canEdit && !mobile && <span className="pm-cw-rz" onPointerDown={(e) => startDrag(e, w, 'size')} aria-hidden="true" />}
               </section>
@@ -410,6 +413,7 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
         {editing && canEdit && (
           <aside className="pm-props-panel" aria-label="Propiedades">
             {selected ? (
+              <WidgetBoundary resetKey={`${selected.id}-${JSON.stringify(selected.config)}`} message="No se pudieron mostrar las propiedades de este widget. Quítalo o revisa sus filtros.">
               <WidgetProps key={selected.id} d={data} w={selected} projectId={projectId}
                 onTitle={(t) => void updW(selected.id, { title: t || null }, 'cambiar título')}
                 onCfg={(p, label) => void setCfg(selected, p, label)}
@@ -419,6 +423,7 @@ export default function Board({ dashboard, projectId, embedded }: { dashboard: D
                   pushUndo('posición', () => void saveLayout(base)); void saveLayout(next);
                 }}
                 onDuplicate={() => duplicate(selected)} onRemove={() => remove(selected)} onClose={() => setSel(null)} />
+              </WidgetBoundary>
             ) : (
               <div className="pm-pp">
                 <h3>Tablero</h3>
@@ -550,7 +555,9 @@ function WidgetProps({ d, w, projectId, onTitle, onCfg, onBox, onDuplicate, onRe
           <div key={i} className="pm-rule">
             <Select size="sm" className="pm-sel-block" value={r.k} ariaLabel="Campo" onChange={(k) => { const nf = fieldOf(cfg.src, k)!; upd({ k, op: OPS[nf.type][0].key, v: '' }); }}
               options={fields.map((x) => ({ value: x.key, label: x.label }))} />
-            <Select size="sm" className="pm-sel-block" value={r.op} ariaLabel="Operador" onChange={(o) => upd({ op: o })} options={ops.map((o) => ({ value: o.key, label: o.label }))} />
+            <Select size="sm" className="pm-sel-block" value={r.op} ariaLabel="Operador"
+              onChange={(o) => { const no = ops.find((x) => x.key === o); upd(no?.needs === op?.needs ? { op: o } : { op: o, v: '' }); }}
+              options={ops.map((o) => ({ value: o.key, label: o.label }))} />
             {op?.needs === 'date' ? (
               <DateField size="sm" className="pm-sel-block" value={r.v} ariaLabel="Valor" onChange={(x) => upd({ v: x || '' })} />
             ) : op?.needs ? (

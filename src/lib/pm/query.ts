@@ -382,7 +382,11 @@ export function testRule(src: SourceKey, r: Row, rule: Rule): boolean {
 // Una regla que pide valor y no lo tiene se ignora (filtro a medio escribir).
 export function ruleReady(type: FieldType | undefined, r: Rule) {
   const op = OPS[type || 'text'].find((o) => o.key === r.op);
-  return !op?.needs || String(r.v ?? '').trim() !== '';
+  if (!op?.needs) return true;
+  const v = String(r.v ?? '').trim();
+  if (op.needs === 'date') return /^\d{4}-\d{2}-\d{2}$/.test(v);
+  if (op.needs === 'days') return v !== '' && !Number.isNaN(Number(v));
+  return v !== '';
 }
 // Filtros de tablero por persona y por proyecto: una sola regla sintética que cada
 // conjunto de datos traduce a sus propios campos (op «en», valores separados por «|»).
