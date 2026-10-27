@@ -12,8 +12,11 @@ const DOW = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
 const pad = (n: number) => String(n).padStart(2, '0');
 const iso = (y: number, m: number, d: number) => `${y}-${pad(m + 1)}-${pad(d)}`;
 const todayIso = () => { const t = new Date(); return iso(t.getFullYear(), t.getMonth(), t.getDate()); };
+// Solo se aceptan fechas ISO (AAAA-MM-DD). Cualquier otro valor (p. ej. «14» que
+// quedó de un filtro «en los próximos (días)») se trata como vacío en vez de romper.
+export const isIsoDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])-\d{2}/.test(v);
 export function fmtDate(v: string | null | undefined, withYear = true) {
-  if (!v) return '';
+  if (!isIsoDate(v)) return '';
   const [y, m, d] = v.slice(0, 10).split('-').map(Number);
   return `${d} ${MONTHS[m - 1].slice(0, 3)}${withYear ? ` ${y}` : ''}`;
 }
@@ -35,7 +38,7 @@ interface Props {
 }
 
 export function DateField({ value, onChange, label, placeholder = 'Sin fecha', variant = 'box', size = 'md', ariaLabel, disabled, clearable = true, min, max, className, style }: Props) {
-  const v = value ? value.slice(0, 10) : '';
+  const v = isIsoDate(value) ? value.slice(0, 10) : '';
   const [open, setOpen] = useState(false);
   const base = v || todayIso();
   const [cur, setCur] = useState({ y: +base.slice(0, 4), m: +base.slice(5, 7) - 1 });
