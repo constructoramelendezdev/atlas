@@ -3,6 +3,7 @@
 import { itemTitle, type Module, type Project, type WorkItem } from '@/lib/pm/data';
 import { type Lk, type Pm } from './shared';
 import { Select } from '../Select';
+import { stateChangeNeedsReason } from './Rework';
 
 // ---------------------------------------------------------------------------
 // Selección múltiple y operaciones sobre varias filas
@@ -110,6 +111,13 @@ export function makeOps({ pmc, L, project, items, modules, picked, setPicked, an
       setPicked(new Set());
     },
     setMany(ids: string[], patch: { state_id: string; progress?: number }, msg: string) {
+      // Pausar, cancelar o reactivar un capítulo pide motivo: se hace uno por uno desde su panel.
+      const guarded = ids.filter((id) => { const w = byId.get(id); return w && stateChangeNeedsReason(L, 'work_item', w.state_id, patch.state_id, w.class); });
+      if (guarded.length) {
+        toast(`${guarded.length === 1 ? 'Un capítulo' : `${guarded.length} capítulos`} no se cambió: pausar, cancelar o reactivar un capítulo pide motivo. Hazlo desde su panel.`);
+        ids = ids.filter((id) => !guarded.includes(id));
+        if (!ids.length) return;
+      }
       const before: Patch[] = ids.map((id) => ({ id, state_id: byId.get(id)!.state_id, progress: byId.get(id)!.progress }));
       void send(ids.map((id) => ({ id, ...patch })), 'No se pudieron actualizar los ítems').then((ok) => {
         if (ok) toast(msg, () => void send(before, 'No se pudo deshacer', false).then(() => pmc.reload()));

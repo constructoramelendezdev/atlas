@@ -25,11 +25,15 @@ export interface Project {
   macroproject_id: string | null; project_type_id: string | null; segment_id: string | null;
   complexity_level: number | null; complexity_note: string | null; state_id: string; priority: Priority;
   lead_id: string | null; start_date: string | null; target_date: string | null; created_at: string; updated_at: string;
+  /** Proyecto desistido del que proviene (reestructuración que cambió de producto). */
+  predecessor_id: string | null;
 }
 export interface Module {
   id: string; project_id: string; module_type_id: string; iteration: number; name: string | null;
   state_id: string; lead_id: string | null; start_date: string | null; target_date: string | null;
   actual_start: string | null; actual_end: string | null; sort_order: number; duration_factor: number | null; updated_at: string;
+  /** Repetición de la etapa (iteración 2 o más): etapa anterior, motivo, área y nota del reproceso. */
+  previous_module_id: string | null; rework_reason_id: string | null; rework_area_id: string | null; rework_note: string | null;
 }
 export interface WorkItem {
   id: string; project_id: string; module_id: string | null; parent_id: string | null; sequence_id: number;
@@ -37,6 +41,10 @@ export interface WorkItem {
   start_date: string | null; target_date: string | null; actual_start: string | null; actual_end: string | null; progress: number;
   sheets_delivered: number | null; sheets_changed: number | null; original_target: string | null; published_target: string | null; published_version: number; published_drift_wd: number | null;
   sort_order: number; created_at: string; updated_at: string; standard_workdays: number | null; duration_workdays: number | null;
+  /** Tipo (p. ej. «Escenario» para capítulos). */
+  type_id: string | null;
+  /** Revisión: iteración (R1, R2…), capítulo que repite, motivo, área y nota del reproceso. */
+  iteration: number; repeats_id: string | null; rework_reason_id: string | null; rework_area_id: string | null; rework_note: string | null;
 }
 export interface CriticalInfo { work_item_id: string; project_id: string; late_finish: string | null; float_wd: number | null; is_critical: boolean }
 export interface Deliverable { work_item_id: string; sheets_planned: number | null }
@@ -188,10 +196,10 @@ async function loadAll(sb: SupabaseClient): Promise<PmData> {
       q<Lookup>(pm.from('lookups').select('id,kind,name,sort_order,active').eq('workspace_id', wsId).order('sort_order')),
       q(pm.from('macroprojects').select('id,name').eq('workspace_id', wsId).order('name')),
       q<ModuleType>(pm.from('module_types').select('id,name,sort_order,is_repeatable').eq('workspace_id', wsId).is('archived_at', null).order('sort_order')),
-      all<Project>((a, b) => pm.from('projects').select('id,identifier,code,name,description,macroproject_id,project_type_id,segment_id,complexity_level,complexity_note,state_id,priority,lead_id,start_date,target_date,created_at,updated_at')
+      all<Project>((a, b) => pm.from('projects').select('id,identifier,code,name,description,macroproject_id,project_type_id,segment_id,complexity_level,complexity_note,state_id,priority,lead_id,start_date,target_date,created_at,updated_at,predecessor_id')
         .eq('workspace_id', wsId).is('deleted_at', null).order('name').order('id').range(a, b), 'proyectos', truncated),
-      all<Module>((a, b) => pm.from('modules').select('id,project_id,module_type_id,iteration,name,state_id,lead_id,start_date,target_date,actual_start,actual_end,sort_order,duration_factor,updated_at').is('deleted_at', null).order('id').range(a, b), 'etapas', truncated),
-      all<WorkItem>((a, b) => pm.from('work_items').select('id,project_id,module_id,parent_id,sequence_id,class,name,description,state_id,priority,start_date,target_date,actual_start,actual_end,progress,sheets_delivered,sheets_changed,original_target,published_target,published_version,published_drift_wd,sort_order,created_at,updated_at,standard_workdays,duration_workdays')
+      all<Module>((a, b) => pm.from('modules').select('id,project_id,module_type_id,iteration,name,state_id,lead_id,start_date,target_date,actual_start,actual_end,sort_order,duration_factor,updated_at,previous_module_id,rework_reason_id,rework_area_id,rework_note').is('deleted_at', null).order('id').range(a, b), 'etapas', truncated),
+      all<WorkItem>((a, b) => pm.from('work_items').select('id,project_id,module_id,parent_id,sequence_id,class,name,description,state_id,priority,start_date,target_date,actual_start,actual_end,progress,sheets_delivered,sheets_changed,original_target,published_target,published_version,published_drift_wd,sort_order,created_at,updated_at,standard_workdays,duration_workdays,type_id,iteration,repeats_id,rework_reason_id,rework_area_id,rework_note')
         .is('deleted_at', null).order('id').range(a, b), 'ítems', truncated),
       all<Deliverable>((a, b) => pm.from('deliverable_details').select('work_item_id,sheets_planned').order('work_item_id').range(a, b), 'entregables', truncated),
       all((a, b) => pm.from('work_item_assignees').select('work_item_id,person_id,kind').order('work_item_id').order('person_id').range(a, b), 'asignados', truncated),

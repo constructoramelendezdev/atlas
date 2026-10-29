@@ -8,6 +8,7 @@ import { FactorModal } from './NewModule';
 import type { Ops } from './ItemOps';
 import { Select } from '../Select';
 import { canPublish, isChange, isPending } from './Releases';
+import { RepeatChapterModal, StateReasonModal, revisionLabel, reworkSummary, stateChangeNeedsReason, type PendingState } from './Rework';
 
 // ---------------------------------------------------------------------------
 export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc, L, defaultOpen, dragId, setDragId, allItems, ops, picked, onPublish }: {
@@ -16,7 +17,7 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
   dragId: string | null; setDragId: (id: string | null) => void; allItems: WorkItem[]; ops: Ops; picked: Set<string>;
   onPublish?: (moduleId: string | null) => void;
 }) {
-  const { data, mutate, sb, reload, toast } = pmc;
+  const { data, mutate, reload, toast } = pmc;
   const [open, setOpen] = useState(defaultOpen);
   const [closedEpics, setClosedEpics] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState<{ parent: string | null; kind: 'task' | 'epic' } | null>(null);
@@ -26,11 +27,13 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
   const [closing, setClosing] = useState<string | null>(null);
   const [factor, setFactor] = useState(false);
   const [more, setMore] = useState(false);
+  const [repeating, setRepeating] = useState<WorkItem | null>(null);
+  const [pendingState, setPendingState] = useState<PendingState | null>(null);
   useEffect(() => { if (defaultOpen) setOpen(true); }, [defaultOpen]);
   if (!data) return null;
   const label = m ? L.moduleName(m) : 'Sin etapa';
+  const typeName = (id: string) => data.itemTypes.find((t) => t.id === id)?.name;
   const g: StateGroup = m ? L.groupOf(m.state_id) : 'unstarted';
-  const repeatable = !!m && !!L.mtype.get(m.module_type_id)?.is_repeatable;
   const isDone = (w: WorkItem) => DONE.includes(L.groupOf(w.state_id));
   const visible = items.filter((w) => w.class === 'epic' || filter === 'all' || (filter === 'done' ? isDone(w) : !isDone(w)));
 
@@ -73,13 +76,6 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
     if (adding.kind === 'epic') setAdding(null);
     void reload();
   };
-  const repeat = async (epic: WorkItem) => {
-    if (!sb) return;
-    const { error } = await sb.schema('pm').rpc('repeat_epic', { p_item: epic.id, p_start: todayIso(), p_note: 'Repetición desde la app' });
-    if (error) { toast(`No se pudo repetir el capítulo: ${error.message}`); return; }
-    toast(`Capítulo «${epic.name}» repetido como nueva iteración`);
-    void reload();
-  };
   const startAdd = (parent: string | null, kind: 'task' | 'epic') => { setOpen(true); setAdding({ parent, kind }); setMenu(false); };
 
   // Arrastrar filas: soltar sobre un capítulo lo incluye; sobre el encabezado de
@@ -107,6 +103,11 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
   });
   const setModuleState = (v: string, closeItems: boolean) => {
     if (!m) return;
+    // Pausar, cancelar o reactivar la etapa pide motivo (queda en su historial de estados).
+    if (stateChangeNeedsReason(L, 'module', m.state_id, v)) {
+      setPendingState({ entity: 'module', id: m.id, name: label, from: m.state_id, to: v, expected: m.updated_at });
+      return;
+    }
     const openIds = closeItems ? leaves.filter((w) => !isDone(w)).map((w) => w.id) : [];
     const doneState = L.statesOf('work_item').find((s) => s.group === 'completed')?.id;
     void pmc.saveRow('modules', m.id, { state_id: v }, 'No se pudo cambiar el estado de la etapa').then((ok) => {
@@ -159,6 +160,8 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
           </span>
         )}
       </div>
+      {repeating && <RepeatChapterModal epic={repeating} pmc={pmc} L={L} onClose={() => setRepeating(null)} />}
+      {pendingState && <StateReasonModal p={pendingState} pmc={pmc} L={L} onClose={() => setPendingState(null)} />}
       {open && (
         <>
           {flat.map(({ w, depth, kids }) => {
@@ -201,6 +204,8 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
                   ) : <span style={{ width: 16, flex: 'none' }} />}
                   {w.class === 'milestone' && <span aria-hidden="true" style={{ color: 'var(--ink-3)' }}>◆</span>}
                   <span className="truncate" style={{ fontWeight: epic ? 600 : 400, color: done && !epic ? 'var(--ink-3)' : undefined }}>{t}</span>
+                  {epic && revisionLabel(w) && <span className="pm-vchip" title={`Revisión ${revisionLabel(w)}${reworkSummary(L, w) ? ` · ${reworkSummary(L, w)}` : ''}`}>{revisionLabel(w)}</span>}
+                  {epic && w.type_id && typeName(w.type_id) !== 'Capítulo' && <span className="pm-type-chip">{typeName(w.type_id)}</span>}
                   {epic && <span style={{ fontSize: 11.5, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>· {kids} ítem{kids === 1 ? '' : 's'}</span>}
                   {!epic && kids > 0 && <span style={{ fontSize: 11.5, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>· {kids} subtarea{kids === 1 ? '' : 's'}</span>}
                 </span>
@@ -209,9 +214,9 @@ export function ModuleGroup({ m, project, items, filter, selected, onSelect, pmc
                     <>
                       <button type="button" className="pm-icon-btn" style={{ width: 24, height: 24 }} aria-label="Agregar ítem al capítulo" title="Agregar ítem al capítulo"
                         onClick={(e) => { e.stopPropagation(); startAdd(w.id, 'task'); }}><Icon d="M8 3.5v9M3.5 8h9" size={13} /></button>
-                      {repeatable && (
-                        <button type="button" className="pm-icon-btn" style={{ width: 24, height: 24 }} aria-label="Repetir capítulo" title="Repetir capítulo (nueva iteración por reproceso)"
-                          onClick={(e) => { e.stopPropagation(); void repeat(w); }}><Icon d="M3 8a5 5 0 0 1 8.5-3.5L13 6M13 2.5V6H9.5M13 8a5 5 0 0 1-8.5 3.5L3 10M3 13.5V10h3.5" size={13} /></button>
+                      {m && (
+                        <button type="button" className="pm-icon-btn" style={{ width: 24, height: 24 }} aria-label="Nueva revisión del capítulo" title="Nueva revisión (R+1): copia el capítulo para un reproceso pedido por otra área"
+                          onClick={(e) => { e.stopPropagation(); setRepeating(w); }}><Icon d="M3 8a5 5 0 0 1 8.5-3.5L13 6M13 2.5V6H9.5M13 8a5 5 0 0 1-8.5 3.5L3 10M3 13.5V10h3.5" size={13} /></button>
                       )}
                     </>
                   ) : (
