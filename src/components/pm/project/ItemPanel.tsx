@@ -9,11 +9,13 @@ import { Comments, FavStar, History } from '../Social';
 import { useState } from 'react';
 import { Attachments } from './Attachments';
 import { ItemVersions } from './Releases';
+import { StateReasonModal, StateTimeline, reworkSummary, revisionLabel, stateChangeNeedsReason, type PendingState } from './Rework';
 
 // ---------------------------------------------------------------------------
 export function ItemPanel({ w, project, modules, items, pmc, L, onClose }: { w: WorkItem; project: Project; modules: Module[]; items: WorkItem[]; pmc: Pm; L: Lk; onClose: () => void }) {
   const { data, mutate, toast } = pmc;
   const [tab, setTab] = useState<'comments' | 'history'>('comments');
+  const [pendingState, setPendingState] = useState<PendingState | null>(null);
   if (!data) return null;
   const mod = modules.find((m) => m.id === w.module_id);
   const done = DONE.includes(L.groupOf(w.state_id));
@@ -79,7 +81,11 @@ export function ItemPanel({ w, project, modules, items, pmc, L, onClose }: { w: 
         <dd style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <StateIcon group={L.groupOf(w.state_id)} />
           <Select variant="inline" size="sm" ariaLabel="Estado" value={w.state_id} options={L.statesOf('work_item').map((s) => ({ value: s.id, label: s.name }))}
-            onChange={(val) => { const st = L.state.get(val); void upd({ state_id: val, ...(st?.group === 'completed' ? { progress: 100 } : {}) }); }} />
+            onChange={(val) => {
+              // En capítulos, pausar, cancelar o reactivar pide motivo (queda en su historial de estados).
+              if (stateChangeNeedsReason(L, 'work_item', w.state_id, val, w.class)) { setPendingState({ entity: 'work_item', id: w.id, name: `${project.identifier}-${w.sequence_id} ${w.name}`, from: w.state_id, to: val, expected: w.updated_at }); return; }
+              const st = L.state.get(val); void upd({ state_id: val, ...(st?.group === 'completed' ? { progress: 100 } : {}) });
+            }} />
         </dd>
         <dt>Prioridad</dt>
         <dd style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -197,6 +203,18 @@ export function ItemPanel({ w, project, modules, items, pmc, L, onClose }: { w: 
           ) : null}
         </div>
       )}
+      {w.class === 'epic' && revisionLabel(w) && (() => {
+        const prev = w.repeats_id ? data.items.find((x) => x.id === w.repeats_id) : null;
+        return (
+          <div className="pm-card" style={{ fontSize: 12.5, display: 'grid', gap: 4 }}>
+            <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Revisión</div>
+            <div><span className="pm-vchip">{revisionLabel(w)}</span> {reworkSummary(L, w) || 'Sin motivo registrado'}</div>
+            {prev && <div style={{ color: 'var(--ink-3)' }}>Repite a {project.identifier}-{prev.sequence_id}{prev.iteration > 1 ? ` (R${prev.iteration})` : ''}, que queda tal como se entregó.</div>}
+          </div>
+        );
+      })()}
+      {w.class === 'epic' && <StateTimeline pmc={pmc} L={L} projectId={w.project_id} entityId={w.id} title="Historial de estados del capítulo" hideEmpty />}
+      {pendingState && <StateReasonModal p={pendingState} pmc={pmc} L={L} onClose={() => setPendingState(null)} />}
       <Attachments w={w} />
       {mod && <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Etapa {L.moduleName(mod)} · {L.state.get(mod.state_id)?.name}</div>}
       <div>

@@ -189,13 +189,14 @@ export interface ActivityRow { id: number; entity: string; entity_id: string; pr
 export type ActKind = 'status' | 'dates' | 'comment' | 'assign' | 'structure' | 'other';
 
 const NOISE = new Set(['sort_order', 'updated_at', 'updated_by', 'sequence_id', 'standard_workdays', 'created_at', 'created_by', 'search', 'fts',
-  'type_id', 'last_sequence', 'template_version_id', 'template_item_id', 'workspace_id', 'project_id', 'id', 'deleted_by', 'iteration', 'repeats_id', 'target_changes', 'recommits', 'published_version', 'published_drift_wd']);
+  'type_id', 'last_sequence', 'template_version_id', 'template_item_id', 'workspace_id', 'project_id', 'id', 'deleted_by', 'iteration', 'repeats_id', 'target_changes', 'recommits', 'published_version', 'published_drift_wd', 'rework_kind', 'rework_area_kind', 'previous_module_id']);
 const FIELD: Record<string, string> = {
   name: 'nombre', description: 'descripción', priority: 'prioridad', progress: 'avance', start_date: 'inicio', target_date: 'fecha vigente',
   actual_start: 'inicio real', actual_end: 'entrega real', duration_workdays: 'duración', module_id: 'etapa', parent_id: 'capítulo', class: 'tipo',
   lead_id: 'líder', complexity_level: 'complejidad', segment_id: 'segmento', project_type_id: 'tipo de proyecto', identifier: 'prefijo', macroproject_id: 'macroproyecto',
   allocation_pct: 'dedicación', end_date: 'fin', status: 'estado', notes: 'nota', capacity_pct: 'capacidad', color: 'color',
   duration_factor: 'factor de duración', committed_due: 'fecha planillada', original_target: 'fin original (V1)', published_target: 'fin publicado', sheets_planned: 'planos planeados', sheets_delivered: 'planos entregados', sheets_changed: 'planos con cambios',
+  rework_reason_id: 'motivo del reproceso', rework_area_id: 'área del reproceso', rework_note: 'nota del reproceso', predecessor_id: 'proviene de',
 };
 const isDate = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 

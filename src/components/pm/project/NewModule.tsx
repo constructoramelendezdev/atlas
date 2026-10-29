@@ -7,6 +7,7 @@ import { Field, Modal } from '@/components/pm/ui';
 import { type Lk, type Pm } from './shared';
 import { Select } from '../Select';
 import { DateField } from '../DateField';
+import { ReasonFields, reasonValid, type ReasonValue } from './Rework';
 
 // ---------------------------------------------------------------------------
 export function NewModule({ project, modules, pmc, L, onClose }: { project: Project; modules: Module[]; pmc: Pm; L: Lk; onClose: () => void }) {
@@ -18,6 +19,7 @@ export function NewModule({ project, modules, pmc, L, onClose }: { project: Proj
   const [factor, setFactor] = useState('');
   const [projFactor, setProjFactor] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [why, setWhy] = useState<ReasonValue>({ reason: '', area: '', note: '' });
   useEffect(() => {
     if (!sb || !type) return;
     void sb.schema('pm').rpc('duration_factor', { p_project: project.id, p_module_type: type }).then(({ data: f }) => setProjFactor(f == null ? 1 : Number(f)));
@@ -28,14 +30,23 @@ export function NewModule({ project, modules, pmc, L, onClose }: { project: Proj
   const mt = L.mtype.get(type);
   const existing = modules.filter((m) => m.module_type_id === type);
   const blocked = existing.length > 0 && !mt?.is_repeatable;
+  // Repetir una etapa (p. ej. una reestructuración) es un reproceso: pide motivo y área.
+  const repeating = existing.length > 0 && !blocked;
+  const whyOk = !repeating || reasonValid(data, why, true);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true); setErr(null);
     const pm = sb.schema('pm');
     let moduleId: string | null = null;
+    if (repeating) {
+      // Primero la etapa con su motivo; si hay plantilla, se carga dentro de esa etapa.
+      const { data: mid, error } = await pm.rpc('create_module', { p_project: project.id, p_module_type: type, p_start: start, p_reason: why.reason, p_area: why.area, p_note: why.note.trim() || null });
+      if (error) { setErr(error.message); setBusy(false); return; }
+      moduleId = mid as string;
+    }
     if (template) {
       const t = templates.find((x) => x.id === template)!;
-      const { data: mid, error } = await pm.rpc('instantiate_template', { p_project: project.id, p_version: t.version_id, p_start: start });
+      const { data: mid, error } = await pm.rpc('instantiate_template', { p_project: project.id, p_version: t.version_id, p_start: start, ...(moduleId ? { p_module: moduleId } : {}) });
       if (error) { setErr(error.message); setBusy(false); return; }
       moduleId = mid as string;
       const f = factor.trim() ? Number(factor.replace(',', '.')) : null;
@@ -43,7 +54,7 @@ export function NewModule({ project, modules, pmc, L, onClose }: { project: Proj
         const { error: e2 } = await pm.rpc('apply_module_factor', { p_module: moduleId, p_factor: f });
         if (e2) setErr(`La etapa se creó, pero no se pudo aplicar el factor: ${e2.message}`);
       }
-    } else {
+    } else if (!moduleId) {
       // La base calcula la iteración (incluye etapas eliminadas, que siguen ocupando su número).
       const { data: mid, error } = await pm.rpc('create_module', { p_project: project.id, p_module_type: type, p_start: start });
       if (error) { setErr(error.message); setBusy(false); return; }
@@ -66,6 +77,7 @@ export function NewModule({ project, modules, pmc, L, onClose }: { project: Proj
             {blocked ? 'Este proyecto ya tiene esta etapa y el tipo no se repite.' : `Se creará la iteración ${Math.max(...existing.map((m) => m.iteration)) + 1} (repetición).`}
           </div>
         )}
+        {repeating && <ReasonFields d={data} kind="rework_reason" withArea value={why} onChange={setWhy} notePlaceholder="Por qué se repite la etapa (p. ej. reestructuración por viabilidad financiera)" />}
         <Field label="Plantilla">
           <Select className="pm-sel-block" value={template} onChange={setTemplate}
             options={[{ value: '', label: 'Etapa vacía' }, ...templates.map((t) => ({ value: t.id, label: t.name }))]} />
@@ -82,7 +94,7 @@ export function NewModule({ project, modules, pmc, L, onClose }: { project: Proj
         {err && <div style={{ color: 'var(--red)', fontSize: 12.5 }}>{err}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button type="button" className="pm-btn" onClick={onClose}>Cancelar</button>
-          <button type="submit" className="pm-btn primary" disabled={busy || blocked}>{busy ? 'Creando…' : 'Crear etapa'}</button>
+          <button type="submit" className="pm-btn primary" disabled={busy || blocked || !whyOk}>{busy ? 'Creando…' : 'Crear etapa'}</button>
         </div>
       </form>
     </Modal>
