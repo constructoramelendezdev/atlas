@@ -144,6 +144,25 @@ async function all<T = any>(make: (from: number, to: number) => PromiseLike<{ da
   return out;
 }
 
+// --- Frescura de filas -------------------------------------------------------
+// Una lectura lenta (recarga completa o refresco de proyecto) puede terminar
+// después de un guardado que la base ya registró. Si se aplica tal cual, pisa en
+// memoria el updated_at nuevo con uno viejo, y el siguiente guardado choca contra
+// la verificación de concurrencia aunque nadie más haya tocado la fila.
+// Por eso, al aplicar una lectura, se conserva la versión más reciente de cada fila.
+const stampMs = (s?: string | null) => (s ? Date.parse(s.replace(/(\.\d{3})\d+/, '$1')) : NaN);
+/** true si `a` es estrictamente más reciente que `b` (comparación al milisegundo, como en la base). */
+export const isNewer = (a?: string | null, b?: string | null) => {
+  const x = stampMs(a), y = stampMs(b);
+  return !Number.isNaN(x) && !Number.isNaN(y) && x > y;
+};
+/** Aplica una lectura completa sin perder filas que en memoria ya son más recientes. */
+function keepFresher<T extends { id: string; updated_at: string }>(loaded: T[], current: T[] | undefined): T[] {
+  if (!current?.length) return loaded;
+  const cur = new Map(current.map((x) => [x.id, x]));
+  return loaded.map((x) => { const c = cur.get(x.id); return c && isNewer(c.updated_at, x.updated_at) ? c : x; });
+}
+
 async function loadAll(sb: SupabaseClient): Promise<PmData> {
   const truncated: string[] = [];
   const pm = sb.schema('pm');
@@ -312,7 +331,14 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
   const reload = useCallback(async () => {
     if (!sb) { setError('Supabase no está configurado.'); setLoading(false); return; }
     try {
-      setData(await loadAll(sb));
+      const fresh = await loadAll(sb);
+      // No pisar filas que se guardaron mientras esta lectura estaba en curso.
+      setData((cur) => (cur ? {
+        ...fresh,
+        projects: keepFresher(fresh.projects, cur.projects),
+        modules: keepFresher(fresh.modules, cur.modules),
+        items: keepFresher(fresh.items, cur.items),
+      } : fresh));
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -322,6 +348,11 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
   }, [sb]);
 
   useEffect(() => { void reload(); }, [reload]);
+
+  const conflict = useCallback(() => {
+    toast('Otra persona cambió esto mientras lo editabas. Se recargaron los datos: revisa y vuelve a aplicar tu cambio.');
+    void reload();
+  }, [toast, reload]);
 
   const mutate = useCallback<Ctx['mutate']>(async (local, remote, label) => {
     if (!sb) return false;
@@ -334,12 +365,13 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     });
     const { error: err } = await remote(sb.schema('pm'));
     if (err) {
+      if (err.code === 'PT409') { conflict(); return false; }
       toast(`${label}: ${err.message}`);
       void reload();
       return false;
     }
     return true;
-  }, [sb, toast, reload]);
+  }, [sb, toast, reload, conflict]);
 
   const dataRef = useRef<PmData | null>(null);
   dataRef.current = data;
@@ -366,16 +398,12 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
       }
       return {
         ...d, schedule, critical,
-        items: d.items.map((w) => (im.has(w.id) ? { ...w, ...(im.get(w.id) as object) } : w)),
-        modules: d.modules.map((m) => (mm.has(m.id) ? { ...m, ...(mm.get(m.id) as object) } : m)),
+        // Solo se aplica la lectura si no es más vieja que lo que ya hay en memoria.
+        items: d.items.map((w) => { const x = im.get(w.id) as WorkItem | undefined; return x && !isNewer(w.updated_at, x.updated_at) ? { ...w, ...x } : w; }),
+        modules: d.modules.map((m) => { const x = mm.get(m.id) as Module | undefined; return x && !isNewer(m.updated_at, x.updated_at) ? { ...m, ...x } : m; }),
       };
     });
   }, [sb]);
-
-  const conflict = useCallback(() => {
-    toast('Otra persona cambió esto mientras lo editabas. Se recargaron los datos: revisa y vuelve a aplicar tu cambio.');
-    void reload();
-  }, [toast, reload]);
 
   const saveRow = useCallback<Ctx['saveRow']>(async (table, id, patch, label, opts) => {
     if (!sb) return false;
