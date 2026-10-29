@@ -163,6 +163,16 @@ function keepFresher<T extends { id: string; updated_at: string }>(loaded: T[], 
   return loaded.map((x) => { const c = cur.get(x.id); return c && isNewer(c.updated_at, x.updated_at) ? c : x; });
 }
 
+/** Traduce las restricciones de la base a un mensaje que el usuario entienda. */
+const DB_RULES: Record<string, string> = {
+  work_items_check1: 'el fin no puede ser anterior al inicio',
+  work_items_check2: 'la entrega real no puede ser anterior al inicio real',
+};
+export function friendlyDbError(msg: string) {
+  const rule = Object.keys(DB_RULES).find((k) => msg.includes(`"${k}"`));
+  return rule ? DB_RULES[rule] : msg;
+}
+
 async function loadAll(sb: SupabaseClient): Promise<PmData> {
   const truncated: string[] = [];
   const pm = sb.schema('pm');
@@ -295,7 +305,7 @@ interface Ctx {
 
 const FIELD_NAME: Record<string, string> = {
   name: 'nombre', description: 'descripción', state_id: 'estado', priority: 'prioridad', start_date: 'inicio', target_date: 'fin vigente',
-  actual_end: 'entrega real', module_id: 'etapa', progress: 'avance', sheets_delivered: 'planos entregados', sheets_changed: 'planos con cambios',
+  actual_start: 'inicio real', actual_end: 'entrega real', module_id: 'etapa', progress: 'avance', sheets_delivered: 'planos entregados', sheets_changed: 'planos con cambios',
   lead_id: 'líder', segment_id: 'segmento', project_type_id: 'tipo', complexity_level: 'complejidad', macroproject_id: 'macroproyecto', identifier: 'prefijo',
 };
 
@@ -419,7 +429,17 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     let qb = sb.schema('pm').from(table).update(patch).eq('id', id);
     if (known) qb = qb.eq('updated_at', known);
     const { data: res, error: err } = await qb.select('updated_at');
-    if (err) { toast(`${label}: ${err.message}`); void reload(); return false; }
+    if (err) {
+      // Deshace de inmediato el cambio optimista: la pantalla no debe mostrar un valor que la base rechazó
+      // mientras termina la recarga (que tarda varios segundos).
+      if (row) {
+        const prev = Object.fromEntries(Object.keys(patch).map((k) => [k, row[k] ?? null]));
+        setData((cur) => (cur ? { ...cur, [key]: (cur as any)[key].map((x: any) => (x.id === id ? { ...x, ...prev } : x)) } as PmData : cur));
+      }
+      toast(`${label}: ${friendlyDbError(err.message)}`);
+      void reload();
+      return false;
+    }
     if (!res || !res.length) { conflict(); return false; }
     const stamp = (res[0] as any).updated_at;
     setData((cur) => (cur ? { ...cur, [key]: (cur as any)[key].map((x: any) => (x.id === id ? { ...x, updated_at: stamp } : x)) } as PmData : cur));

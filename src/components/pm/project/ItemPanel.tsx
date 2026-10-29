@@ -149,9 +149,28 @@ export function ItemPanel({ w, project, modules, items, pmc, L, onClose }: { w: 
               </span>
             </>);
           })()}
+          <span title="Día en que realmente se empezó a trabajar. Se llena solo al pasar a En curso o Entregada; corrígelo al registrar trabajo pasado.">Inicio real</span>
+          <DateField size="sm" className="pm-sel-block" value={w.actual_start} ariaLabel="Inicio real"
+            onChange={(v2) => {
+              if (v2 === w.actual_start) return;
+              if (v2 && w.actual_end && v2 > w.actual_end) { toast(`El inicio real no puede ser después de la entrega real (${fmtDate(w.actual_end, true)}).`); return; }
+              void upd({ actual_start: v2 });
+            }} />
           <span>Entrega real</span>
           <DateField size="sm" className="pm-sel-block" value={w.actual_end} ariaLabel="Entrega real"
-            onChange={(v2) => { if (v2 !== w.actual_end) void upd({ actual_end: v2 }); }} />
+            onChange={(v2) => {
+              if (v2 === w.actual_end) return;
+              // Registrar algo entregado antes del inicio real que puso el sistema (p. ej. «hoy» al marcarlo Entregada):
+              // se corrigen ambas fechas en un solo guardado para no chocar con la regla entrega ≥ inicio.
+              if (v2 && w.actual_start && v2 < w.actual_start) {
+                const start = w.start_date && w.start_date <= v2 ? w.start_date : v2;
+                void upd({ actual_end: v2, actual_start: start }).then((ok) => {
+                  if (ok) toast(`Inicio real ajustado a ${fmtDate(start, true)}; corrígelo si empezó otro día.`);
+                });
+                return;
+              }
+              void upd({ actual_end: v2 });
+            }} />
         </div>
         <ItemVersions w={w} project={project} modules={modules} items={items} pmc={pmc} L={L} />
         {v && (
