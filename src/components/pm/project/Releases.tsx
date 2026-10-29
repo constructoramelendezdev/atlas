@@ -61,7 +61,10 @@ export function ItemVersions({ w, project, modules, pmc, L, items }: { w: WorkIt
       <div className="pm-reprog-h">
         {w.published_version === 0
           ? <span>Sin publicar todavía</span>
-          : <span className={reprog ? 'is-moved' : ''}>V{w.published_version}{reprog ? ` · reprogramada ${reprog} ${reprog === 1 ? 'vez' : 'veces'}` : ' · sin reprogramar'}</span>}
+          : <span className={reprog ? 'is-moved' : ''} title={w.original_target ? `V1 (fin original): ${fmtDate(w.original_target, true)}` : undefined}>
+              Publicado V{w.published_version}: <b className="mono">{fmtDate(w.published_target, true)}</b>
+              {reprog ? ` · reprogramada ${reprog} ${reprog === 1 ? 'vez' : 'veces'}` : ' · sin reprogramar'}
+            </span>}
         {reprog > 0 && <Delta d={w.published_drift_wd} suffix=" háb. vs V1" />}
         {vers.length > 0 && <button type="button" className="pm-textbtn" onClick={() => setOpen(!open)}>{open ? 'Ocultar versiones' : 'Ver versiones'}</button>}
       </div>

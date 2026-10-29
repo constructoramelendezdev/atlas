@@ -131,13 +131,6 @@ export function ItemPanel({ w, project, modules, items, pmc, L, onClose }: { w: 
           <span title="Fecha de trabajo: se mueve libremente y solo cuenta como reprogramación al publicarla">Fin vigente</span>
           <DateField size="sm" className="pm-sel-block" value={w.target_date} ariaLabel="Fin vigente"
             onChange={(v2) => { if (v2 !== w.target_date) void upd({ target_date: v2 }); }} />
-          {w.class !== 'epic' && (<>
-            <span title="Fin de la última versión publicada (socializada)">Fin publicado</span>
-            <span className={`pm-fixed-date ${w.published_version && w.target_date !== w.published_target ? 'is-diff' : ''}`} title={w.original_target ? `V1 (fin original): ${fmtDate(w.original_target, true)}` : 'Aún no se publica'}>
-              <Icon size={12} d="M5 7V5a3 3 0 0 1 6 0v2M4 7h8v6H4z" />
-              {w.published_version ? <><b className="mono">V{w.published_version}</b>{fmtDate(w.published_target, true)}</> : 'sin publicar'}
-            </span>
-          </>)}
           {pmc.data?.critical.get(w.id) && (() => {
             const c = pmc.data!.critical.get(w.id)!;
             return (<>
@@ -149,9 +142,21 @@ export function ItemPanel({ w, project, modules, items, pmc, L, onClose }: { w: 
               </span>
             </>);
           })()}
-          <span>Entrega real</span>
-          <DateField size="sm" className="pm-sel-block" value={w.actual_end} ariaLabel="Entrega real"
-            onChange={(v2) => { if (v2 !== w.actual_end) void upd({ actual_end: v2 }); }} />
+          {/* Entrega real: solo cuando la tarea está entregada (o ya tiene una fecha que no se debe esconder). */}
+          {(L.groupOf(w.state_id) === 'completed' || w.actual_end) && (<>
+            <span title="Se llena con la fecha de hoy al marcarla Entregada; corrígela si se entregó otro día">Entrega real</span>
+            <DateField size="sm" className="pm-sel-block" value={w.actual_end} ariaLabel="Entrega real"
+              onChange={(v2) => {
+                if (v2 === w.actual_end) return;
+                // El inicio real no se muestra: lo pone el sistema (hoy, al marcarla Entregada). Si la entrega real
+                // queda antes, se corrige en el mismo guardado para no chocar con la regla entrega ≥ inicio.
+                if (v2 && w.actual_start && v2 < w.actual_start) {
+                  void upd({ actual_end: v2, actual_start: w.start_date && w.start_date <= v2 ? w.start_date : v2 });
+                  return;
+                }
+                void upd({ actual_end: v2 });
+              }} />
+          </>)}
         </div>
         <ItemVersions w={w} project={project} modules={modules} items={items} pmc={pmc} L={L} />
         {v && (
