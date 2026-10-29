@@ -262,7 +262,7 @@ interface Ctx {
   saveRow: (table: 'work_items' | 'projects' | 'modules', id: string, patch: Record<string, unknown>, errorLabel: string, opts?: { undo?: boolean }) => Promise<boolean>;
   /** Deshace la última acción (Ctrl+Z). */
   undo: () => void;
-  /** Llama una función RPC; si falla por conflicto (40001) recarga y avisa. */
+  /** Llama una función RPC; si falla por conflicto (PT409 → HTTP 409) recarga y avisa. */
   rpc: (fn: string, args: Record<string, unknown>, errorLabel: string) => Promise<{ ok: boolean; data: any }>;
   /** Vuelve a leer fechas, updated_at y variación de los ítems de un proyecto (tras roll-ups de la base). */
   refreshProject: (projectId: string) => Promise<void>;
@@ -435,7 +435,7 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     if (!sb) return { ok: false, data: null };
     const { data: res, error: err } = await sb.schema('pm').rpc(fn, args);
     if (err) {
-      if (err.code === '40001' || /conflicto/.test(err.message)) conflict();
+      if (err.code === 'PT409' || /conflicto/.test(err.message)) conflict();
       else { toast(`${label}: ${err.message}`); void reload(); }
       return { ok: false, data: null };
     }
