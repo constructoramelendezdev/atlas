@@ -11,6 +11,7 @@ import { ModuleGroup } from '@/components/pm/project/ModuleGroup';
 import { ItemPanel } from '@/components/pm/project/ItemPanel';
 import { Details } from '@/components/pm/project/Details';
 import { NewModule } from '@/components/pm/project/NewModule';
+import { ImportSchedule } from '@/components/pm/project/ImportSchedule';
 import { BulkBar, makeOps } from '@/components/pm/project/ItemOps';
 import { FavStar } from '@/components/pm/Social';
 import { Versions } from '@/components/pm/project/Versions';
@@ -33,6 +34,7 @@ export default function ProjectPage() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const anchor = useRef<string | null>(null);
   const [newModule, setNewModule] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [publish, setPublish] = useState<{ module?: string | null } | null>(null);
   const focusModule = params.get('etapa');
 
@@ -76,6 +78,7 @@ export default function ProjectPage() {
               Publicar fechas{pendingCount ? <span className="pm-count">{pendingCount}</span> : null}
             </button>
           )}
+          <button type="button" className="pm-btn" onClick={() => setImporting(true)} title="Crear los ítems de diseño desde el PDF o XML de Project del proyecto">Importar cronograma</button>
           <button type="button" className="pm-btn primary" onClick={() => setNewModule(true)}>Nueva etapa</button>
         </div>
       </header>
@@ -100,7 +103,7 @@ export default function ProjectPage() {
               )}
             </div>
             {picked.size > 0 && <BulkBar ops={ops} picked={picked} modules={modules} items={items} L={L} pmc={pmc} />}
-            {!modules.length && !items.length && <Empty title="Este proyecto aún no tiene etapas">Crea la primera con «Nueva etapa».</Empty>}
+            {!modules.length && !items.length && <Empty title="Este proyecto aún no tiene etapas">Crea la primera con «Nueva etapa» o trae el cronograma con «Importar cronograma».</Empty>}
             {modules.filter((m) => !focusModule || m.id === focusModule).map((m) => (
               <ModuleGroup key={m.id} m={m} project={project} items={items.filter((w) => w.module_id === m.id)} filter={filter}
                 selected={selected} onSelect={setSelected} pmc={pmc} L={L} dragId={dragId} setDragId={setDragId} allItems={items} ops={ops} picked={picked} onPublish={(mid) => setPublish({ module: mid ?? 'none' })}
@@ -123,6 +126,7 @@ export default function ProjectPage() {
       {tab === 'versions' && <Versions project={project} modules={modules} items={items} pmc={pmc} L={L} />}
       {tab === 'details' && <Details project={project} pmc={pmc} L={L} />}
       {publish && <PublishDates project={project} modules={modules} items={items} pmc={pmc} L={L} module={publish.module} onClose={() => setPublish(null)} />}
+      {importing && <ImportSchedule project={project} modules={modules} items={items} pmc={pmc} L={L} onClose={() => setImporting(false)} />}
       {newModule && <NewModule project={project} modules={modules} pmc={pmc} L={L} onClose={() => setNewModule(false)} />}
     </>
   );
