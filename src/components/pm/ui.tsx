@@ -144,7 +144,7 @@ export function Th({ label, icon, sortKey, sort, onSort, width, onResize, sticky
   );
 }
 
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+export function Modal({ title, onClose, children, width }: { title: string; onClose: () => void; children: React.ReactNode; width?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -154,7 +154,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   }, [onClose]);
   return (
     <div className="pm-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="pm-modal" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
+      <div className="pm-modal" role="dialog" aria-modal="true" aria-label={title} ref={ref} style={width ? { width } : undefined}>
         <div style={{ display: 'flex', alignItems: 'center', marginBottom: 14 }}>
           <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>{title}</h2>
           <button type="button" className="pm-icon-btn" style={{ marginLeft: 'auto' }} aria-label="Cerrar" onClick={onClose}>
