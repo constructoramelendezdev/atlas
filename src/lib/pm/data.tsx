@@ -175,6 +175,8 @@ function keepFresher<T extends { id: string; updated_at: string }>(loaded: T[], 
 const DB_RULES: Record<string, string> = {
   work_items_check1: 'el fin no puede ser anterior al inicio',
   work_items_check2: 'la entrega real no puede ser anterior al inicio real',
+  projects_workspace_identifier_live_key: 'ese identificador ya lo usa otro proyecto; elige otro',
+  projects_identifier_check: 'el identificador debe empezar con letra y tener de 2 a 10 letras o números, sin espacios',
 };
 export function friendlyDbError(msg: string) {
   const rule = Object.keys(DB_RULES).find((k) => msg.includes(`"${k}"`));

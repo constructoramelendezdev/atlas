@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import {
-  DONE, fmtDate, personLoad, personName, projectStats, todayIso, useLookups, usePm,
+  DONE, fmtDate, friendlyDbError, personLoad, personName, projectStats, todayIso, useLookups, usePm,
   type Project, type ProjectStats, type StateGroup,
 } from '@/lib/pm/data';
 import { Avatar, Empty, Field, FilterChips, GROUP_COLOR, Icon, Modal, Pill, StateIcon, Tag, Th } from '@/components/pm/ui';
@@ -233,11 +233,15 @@ function NewProject({ onClose, onCreated }: { onClose: () => void; onCreated: (i
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!f.name.trim()) return;
+    const ident = f.identifier.trim().toUpperCase();
+    if (ident && !/^[A-Z][A-Z0-9]{1,9}$/.test(ident)) { setErr('El identificador debe empezar con letra y tener de 2 a 10 letras o números, sin espacios.'); return; }
+    const taken = ident ? data.projects.find((p) => p.identifier === ident) : null;
+    if (taken) { setErr(`El identificador ${ident} ya lo usa el proyecto «${taken.name}». Elige otro o déjalo vacío para que se genere solo.`); return; }
     setBusy(true);
     setErr(null);
     const row = {
       id: crypto.randomUUID(), workspace_id: data.wsId, team_id: data.teamId, name: f.name.trim(),
-      identifier: f.identifier.trim().toUpperCase() || null, macroproject_id: f.macro || null,
+      identifier: ident || null, macroproject_id: f.macro || null,
       project_type_id: f.type || null, segment_id: f.segment || null, lead_id: f.lead || null,
       ...(startState ? { state_id: startState } : {}),
     };
@@ -245,7 +249,7 @@ function NewProject({ onClose, onCreated }: { onClose: () => void; onCreated: (i
       .select('id,identifier,code,name,description,macroproject_id,project_type_id,segment_id,complexity_level,complexity_note,state_id,priority,lead_id,start_date,target_date,created_at')
       .single();
     setBusy(false);
-    if (error) { setErr(error.message); return; }
+    if (error) { setErr(friendlyDbError(error.message)); return; }
     await mutate((d) => { d.projects.push(ins as Project); }, async () => ({ error: null }), '');
     onClose();
     onCreated(row.id);
