@@ -3,7 +3,7 @@
 // Listas de tareas y calendario compartidos por Mis tareas, Favoritos y Calendario.
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { DONE, itemTitle, personName, todayIso, useLookups, usePm, type WorkItem } from '@/lib/pm/data';
 import { Avatar, Icon, PriorityIcon, StateIcon } from './ui';
 import { fmtDate } from './DateField';
@@ -57,7 +57,11 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 const addD = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const monday = (d: Date) => addD(d, -((d.getDay() + 6) % 7));
 
-export function CalendarView({ items, storageKey }: { items: WorkItem[]; storageKey: string }) {
+export function CalendarView({ items, storageKey, sideList = false }: {
+  items: WorkItem[]; storageKey: string;
+  /** Lista lateral con lo abierto que vence en el mes o la semana visibles. */
+  sideList?: boolean;
+}) {
   const pmc = usePm();
   const { data, toast } = pmc;
   const L = useLookups();
@@ -68,6 +72,10 @@ export function CalendarView({ items, storageKey }: { items: WorkItem[]; storage
   // Mover con teclado: Espacio levanta la tarjeta, las flechas eligen el día, Espacio la suelta y Esc cancela.
   const [lift, setLift] = useState<{ id: string; day: string } | null>(null);
   const [said, setSaid] = useState('');
+  // La preferencia se lee al montar (no en el estado inicial) para no chocar con el HTML del servidor.
+  const [side, setSide] = useState(true);
+  useEffect(() => { try { if (localStorage.getItem(`${storageKey}:side`) === 'off') setSide(false); } catch { /* sin almacenamiento */ } }, [storageKey]);
+  const toggleSide = () => setSide((v) => { try { localStorage.setItem(`${storageKey}:side`, v ? 'off' : 'on'); } catch { /* sin almacenamiento */ } return !v; });
   const pids = useMemo(() => [...new Set(items.map((w) => w.project_id))].sort(), [items]);
   const byDay = useMemo(() => {
     const m = new Map<string, WorkItem[]>();
@@ -133,6 +141,10 @@ export function CalendarView({ items, storageKey }: { items: WorkItem[]; storage
     onDrop: (e: React.DragEvent) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/x-item'); if (id) void move(id, day); },
   });
 
+  // Periodo visible: el mes completo o la semana (lunes a domingo).
+  const rangeStart = mode === 'month' ? iso(new Date(cur.getFullYear(), cur.getMonth(), 1)) : iso(monday(cur));
+  const rangeEnd = mode === 'month' ? iso(new Date(cur.getFullYear(), cur.getMonth() + 1, 0)) : iso(addD(monday(cur), 6));
+
   let label = ''; let body: React.ReactNode;
   if (mode === 'month') {
     label = `${MONTHS[cur.getMonth()]} ${cur.getFullYear()}`;
@@ -176,7 +188,7 @@ export function CalendarView({ items, storageKey }: { items: WorkItem[]; storage
       </div>
     );
   }
-  return (
+  const calendar = (
     <div className="pm-cal">
       <div className="pm-cal-bar">
         <button type="button" className="pm-btn" onClick={() => nav(0)}>Hoy</button>
@@ -188,6 +200,7 @@ export function CalendarView({ items, storageKey }: { items: WorkItem[]; storage
           <button type="button" className="pm-chip" aria-pressed={mode === 'month'} onClick={() => setM('month')}>Mes</button>
           <button type="button" className="pm-chip" aria-pressed={mode === 'week'} onClick={() => setM('week')}>Semana</button>
         </div>
+        {sideList && !side && <button type="button" className="pm-btn" onClick={toggleSide}>Mostrar pendientes</button>}
       </div>
       {body}
       <div className="pm-sr" role="status" aria-live="assertive">{said}</div>
@@ -197,5 +210,78 @@ export function CalendarView({ items, storageKey }: { items: WorkItem[]; storage
         </div>
       )}
     </div>
+  );
+  if (!sideList || !side) return calendar;
+  return (
+    <div className="pm-cal-wrap">
+      {calendar}
+      <OpenList items={items} from={rangeStart} to={rangeEnd} period={mode === 'month' ? `en ${MONTHS[cur.getMonth()].toLowerCase()}` : 'esta semana'}
+        weekLabel={mode === 'week' ? label : null} onClose={toggleSide} />
+    </div>
+  );
+}
+
+// Lista lateral del calendario: solo lo abierto (sin terminar ni cancelar) que
+// vence dentro del periodo visible, en orden de fecha. Las filas se pueden
+// arrastrar a un día del calendario igual que las tarjetas.
+function OpenList({ items, from, to, period, weekLabel, onClose }: {
+  items: WorkItem[]; from: string; to: string; period: string; weekLabel: string | null; onClose: () => void;
+}) {
+  const { data } = usePm();
+  const L = useLookups();
+  const list = useMemo(() => items
+    .filter((w) => w.class !== 'epic' && w.target_date && w.target_date >= from && w.target_date <= to && !DONE.includes(L.groupOf(w.state_id)))
+    .sort((a, b) => a.target_date!.localeCompare(b.target_date!) || a.sequence_id - b.sequence_id), [items, from, to, L]);
+  if (!data) return null;
+  const today = todayIso();
+  const late = list.filter((w) => w.target_date! < today).length;
+  const days = new Map<string, WorkItem[]>();
+  list.forEach((w) => days.set(w.target_date!, [...(days.get(w.target_date!) || []), w]));
+  const dayName = (ds: string) => {
+    const d = new Date(`${ds}T12:00:00`);
+    return `${WD[(d.getDay() + 6) % 7]} ${fmtDate(ds)}`;
+  };
+  return (
+    <aside className="pm-cal-side" aria-label={`Pendientes que vencen ${period}`}>
+      <div className="pm-cal-side-h">
+        <div style={{ minWidth: 0 }}>
+          <b>Pendientes {period}</b>
+          <div className="pm-cal-side-sub">
+            {list.length} abierta{list.length === 1 ? '' : 's'}{weekLabel ? ` · ${weekLabel}` : ''}
+            {late > 0 && <span style={{ color: 'var(--red)' }}> · {late} vencida{late === 1 ? '' : 's'}</span>}
+          </div>
+        </div>
+        <button type="button" className="pm-icon-btn" aria-label="Ocultar pendientes" title="Ocultar pendientes" onClick={onClose}>
+          <Icon d="M4 4l8 8M12 4l-8 8" />
+        </button>
+      </div>
+      <div className="pm-cal-side-b">
+        {!list.length && <div className="pm-tgroup-empty" style={{ padding: '14px 4px' }}>Nada abierto vence {period}.</div>}
+        {[...days.entries()].map(([ds, ws]) => (
+          <section key={ds}>
+            <div className={`pm-cal-side-day ${ds < today ? 'late' : ''} ${ds === today ? 'today' : ''}`}>
+              {dayName(ds)}{ds === today ? ' · hoy' : ds < today ? ' · vencida' : ''}<span className="n">{ws.length}</span>
+            </div>
+            {ws.map((w) => {
+              const p = data.projects.find((x) => x.id === w.project_id);
+              const owner = (data.assignees.get(w.id) || [])[0];
+              const op = owner ? L.person.get(owner) : undefined;
+              return (
+                <Link key={w.id} href={`/proyectos/${w.project_id}?item=${w.id}`} className="pm-cal-side-row" draggable
+                  onDragStart={(e) => { e.dataTransfer.setData('text/x-item', w.id); e.dataTransfer.effectAllowed = 'move'; }}
+                  title={`${p?.identifier}-${w.sequence_id} ${itemTitle(w)} · ${p?.name} · arrástrala a otro día para cambiar su fecha`}>
+                  <StateIcon group={L.groupOf(w.state_id)} size={12} />
+                  <span style={{ minWidth: 0, flex: 1 }}>
+                    <span className="truncate" style={{ display: 'block' }}>{w.class === 'milestone' ? '◆ ' : ''}{itemTitle(w)}</span>
+                    <span className="pm-cal-side-meta truncate"><span className="mono">{p?.identifier}-{w.sequence_id}</span> · {p?.name}</span>
+                  </span>
+                  {op ? <Avatar name={personName(op)} id={op.id} color={op.color} size={20} /> : <span style={{ width: 20, flex: 'none' }} />}
+                </Link>
+              );
+            })}
+          </section>
+        ))}
+      </div>
+    </aside>
   );
 }
