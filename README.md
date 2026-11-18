@@ -62,6 +62,22 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_xxx
 > client-exposed variable — it bypasses RLS. It is only needed for one-off
 > admin scripts run outside the browser.
 
+#### Asistente IA (opcional)
+
+El asistente (`/asistente`) responde preguntas sobre proyectos, ítems, fechas y
+equipo con Claude. Necesita una llave de la API de Anthropic **solo en el
+servidor**:
+
+```
+ANTHROPIC_API_KEY=sk-ant-xxx
+```
+
+En Vercel: *Settings → Environment Variables* → `ANTHROPIC_API_KEY` (Production
+y Preview) y volver a desplegar. Sin la llave, la página muestra cómo
+configurarla. La ruta `/api/chat` exige sesión y membresía del espacio de
+trabajo; las herramientas del asistente son de solo lectura y corren en el
+navegador con los permisos (RLS) de quien pregunta.
+
 ### 3. Run the database migrations
 
 In the Supabase dashboard → **SQL Editor**, run in order:

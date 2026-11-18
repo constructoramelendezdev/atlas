@@ -1,6 +1,6 @@
 'use client';
 
-// Importar cronograma (PDF o XML de Project) dentro de un proyecto.
+// Importar cronograma (PDF o XML de Project, o Excel de otras áreas) dentro de un proyecto.
 // Solo toma las filas del responsable de diseño (código GDIS por defecto), conserva
 // las fechas del cronograma y asigna por defecto al líder del proyecto. La persona
 // revisa las filas, elige la etapa de destino y, si quiere, cambia el responsable
@@ -10,9 +10,11 @@ import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { fmtDate, personName, type Module, type Project, type WorkItem } from '@/lib/pm/data';
 import type { ParsedNode } from '@/lib/import/parseSchedule';
+import { detectLayout, layoutAt, scheduleFromSheet, splitCodes, type Layout, type XSheet } from '@/lib/import/parseScheduleExcel';
 import { Field, Modal } from '@/components/pm/ui';
 import { Select } from '../Select';
 import { type Lk, type Pm } from './shared';
+import { ExcelLayout } from './ExcelLayout';
 
 type Cls = 'epic' | 'task' | 'milestone';
 interface Row {
@@ -31,6 +33,8 @@ export function ImportSchedule({ project, modules, items, pmc, L, onClose }: {
   const router = useRouter();
   const [code, setCode] = useState('GDIS');
   const [parsed, setParsed] = useState<{ nodes: ParsedNode[]; file: string } | null>(null);
+  // Excel: hojas leídas y cómo se interpretan (detectado, corregible por la persona).
+  const [excel, setExcel] = useState<{ file: string; sheets: XSheet[]; layout: Layout } | null>(null);
   const [flatPhases, setFlatPhases] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
   const [target, setTarget] = useState(modules.find((m) => !L.groupOf(m.state_id).match(/completed|cancelled/))?.id || modules[0]?.id || NEW);
@@ -59,22 +63,59 @@ export function ImportSchedule({ project, modules, items, pmc, L, onClose }: {
     return out;
   };
 
+  // Muestra el árbol del Excel con la disposición actual, o explica por qué no hay filas.
+  const applyExcel = (ex: { file: string; sheets: XSheet[]; layout: Layout }, codeText: string) => {
+    const sheet = ex.sheets.find((s) => s.name === ex.layout.sheet) || ex.sheets[0];
+    const codes = splitCodes(codeText);
+    const fail = (msg: string) => { setParsed(null); setRows([]); setErr(msg); };
+    if (ex.layout.cols.name < 0) return fail('No encontré la columna con el nombre de las actividades: elígela en «Cómo se leyó el Excel».');
+    if (codes.length && ex.layout.cols.resp < 0) return fail('No encontré la columna del responsable: elígela en «Cómo se leyó el Excel», o borra el código para traer todas las filas.');
+    const r = scheduleFromSheet(sheet, ex.layout, codes);
+    if (!r.nodes.length) {
+      return fail(codes.length
+        ? `Ninguna fila tiene «${codes.join(', ')}» como responsable.${r.respValues.length ? ` Responsables en el archivo: ${r.respValues.join(' · ')}.` : ''} Ajusta el código (puedes poner varios separados por coma) o la columna del responsable.`
+        : 'La hoja no tiene filas con actividades.');
+    }
+    setErr(null);
+    const flatten = r.nodes.length === 1 && r.nodes[0].children.length > 0;
+    setFlatPhases(flatten);
+    setParsed({ nodes: r.nodes, file: ex.file });
+    setRows(build(r.nodes, flatten, existing));
+  };
+  const changeLayout = (layout: Layout) => {
+    if (!excel) return;
+    const ex = { ...excel, layout };
+    setExcel(ex);
+    applyExcel(ex, code);
+  };
+
   const read = async (file: File) => {
     setBusy(true); setErr(null);
+    // PDF y XML usan un solo código; el Excel acepta varios («GDIS, DISEÑO»).
+    const first = splitCodes(code)[0] || '';
     try {
       let nodes: ParsedNode[];
+      if (/\.(xlsx|xlsm|xls|csv)$/i.test(file.name)) {
+        const { readWorkbook } = await import('@/lib/import/readWorkbook');
+        const sheets = await readWorkbook(await file.arrayBuffer(), file.name);
+        const ex = { file: file.name, sheets, layout: detectLayout(sheets) || layoutAt(sheets[0], 0) };
+        setExcel(ex);
+        applyExcel(ex, code);
+        return;
+      }
+      setExcel(null);
       if (/\.xml$/i.test(file.name)) {
         const { parseMsProjectXml } = await import('@/lib/import/parseMsProjectXml');
-        const r = parseMsProjectXml(await file.text(), code);
-        if (code && r.matched === 0) throw new Error(`Ninguna fila del XML tiene «${code}» como responsable.`);
+        const r = parseMsProjectXml(await file.text(), first);
+        if (first && r.matched === 0) throw new Error(`Ninguna fila del XML tiene «${first}» como responsable.`);
         nodes = r.nodes;
       } else if (/\.pdf$/i.test(file.name)) {
         const { parseScheduleFile } = await import('@/lib/import/parseScheduleClient');
-        nodes = (await parseScheduleFile(file, code || 'GDIS')).nodes;
+        nodes = (await parseScheduleFile(file, first || 'GDIS')).nodes;
       } else if (/\.mpp$/i.test(file.name)) {
         throw new Error('El .mpp no se puede leer en el navegador. En Project: Archivo → Guardar como → XML, y sube ese archivo.');
-      } else throw new Error('Sube el PDF exportado de Project o el XML de Project.');
-      if (!nodes.length) throw new Error(`No se encontraron filas con responsable «${code}» en el archivo.`);
+      } else throw new Error('Sube un Excel (.xlsx o .csv), el PDF exportado de Project o el XML de Project.');
+      if (!nodes.length) throw new Error(`No se encontraron filas con responsable «${first}» en el archivo.`);
       // Si el cronograma tiene una sola fase (p. ej. «DISEÑO»), la etapa ya la representa.
       const flatten = nodes.length === 1 && nodes[0].children.length > 0;
       setFlatPhases(flatten);
@@ -151,15 +192,25 @@ export function ImportSchedule({ project, modules, items, pmc, L, onClose }: {
   ];
 
   return (
-    <Modal title="Importar cronograma del proyecto" onClose={onClose} width={parsed ? 860 : 520}>
+    <Modal title="Importar cronograma del proyecto" onClose={onClose} width={parsed || excel ? 860 : 520}>
       <div style={{ display: 'grid', gap: 12 }}>
+        {/* El cuerpo se desplaza; los botones de abajo quedan siempre a la vista. */}
+        <div style={{ display: 'grid', gap: 12, maxHeight: 'calc(88vh - 130px)', overflowY: 'auto', margin: '0 -4px', padding: '0 4px' }}>
         {!parsed && (
           <>
-            <p className="pm-help">Sube el <b>PDF</b> exportado de Project o el <b>XML</b> (Archivo → Guardar como → XML). Solo se toman las filas cuyo responsable contiene el código de diseño, con sus fases, y se conservan sus fechas. Antes de crear nada podrás revisar las filas, la etapa y los responsables.</p>
-            <Field label="Código del responsable de diseño"><input className="pm-input mono" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="GDIS" /></Field>
+            <p className="pm-help">Sube el <b>Excel</b> del cronograma de otra área (ítems, fases, capítulos…), o el <b>PDF</b> / <b>XML</b> exportado de Project. Solo se toman las filas cuyo responsable es de diseño, con sus fases y capítulos, y se conservan sus fechas. Antes de crear nada podrás revisar las filas, la etapa y los responsables.</p>
+            <Field label="Responsable de diseño (código o nombre del área; en Excel puedes poner varios separados por coma)">
+              <input className="pm-input mono" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="GDIS, DISEÑO" />
+            </Field>
+            {excel && <ExcelLayout sheets={excel.sheets} layout={excel.layout} onChange={changeLayout} open />}
+            {excel && (
+              <button type="button" className="pm-btn" style={{ justifySelf: 'start' }} disabled={busy} onClick={() => applyExcel(excel, code)}>
+                Volver a leer «{excel.file}» con este responsable
+              </button>
+            )}
             <label className="pm-drop">
-              <input type="file" accept=".pdf,.xml,.mpp" style={{ display: 'none' }} disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = ''; }} />
-              {busy ? 'Leyendo…' : 'Elegir archivo PDF o XML'}
+              <input type="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.xml,.mpp" style={{ display: 'none' }} disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = ''; }} />
+              {busy ? 'Leyendo…' : excel ? 'Elegir otro archivo' : 'Elegir archivo Excel, PDF o XML'}
             </label>
           </>
         )}
@@ -180,6 +231,7 @@ export function ImportSchedule({ project, modules, items, pmc, L, onClose }: {
               </Field>
             )}
             {target === NEW && typeTaken && <div style={{ fontSize: 12.5, color: 'var(--red)' }}>El proyecto ya tiene esa etapa: elígela como destino. Para repetirla (reproceso) créala con «Nueva etapa», que pide el motivo.</div>}
+            {excel && <ExcelLayout sheets={excel.sheets} layout={excel.layout} onChange={changeLayout} />}
             {!project.lead_id && <div style={{ fontSize: 12.5, color: 'var(--amber)' }}>El proyecto no tiene líder: elige el responsable a mano o asígnale líder en Detalles.</div>}
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
@@ -192,7 +244,7 @@ export function ImportSchedule({ project, modules, items, pmc, L, onClose }: {
               )}
             </div>
 
-            <div role="table" aria-label="Filas a importar" style={{ maxHeight: '52vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 10 }}>
+            <div role="table" aria-label="Filas a importar" style={{ maxHeight: excel ? '42vh' : '52vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 10 }}>
               <div role="row" style={{ display: 'grid', gridTemplateColumns: '28px 1fr 150px 190px', gap: 8, padding: '6px 10px', fontSize: 11.5, color: 'var(--ink-3)', borderBottom: '1px solid var(--line)', position: 'sticky', top: 0, background: 'var(--surface)', zIndex: 1 }}>
                 <span /> <span>Nombre</span> <span>Fechas</span> <span>Responsable</span>
               </div>
@@ -220,9 +272,10 @@ export function ImportSchedule({ project, modules, items, pmc, L, onClose }: {
           </>
         )}
 
-        {err && <div style={{ color: 'var(--red)', fontSize: 12.5 }}>{err}</div>}
+        {err && <div role="alert" style={{ color: 'var(--red)', fontSize: 12.5 }}>{err}</div>}
+        </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          {parsed && <button type="button" className="pm-btn" style={{ marginRight: 'auto' }} disabled={busy} onClick={() => { setParsed(null); setRows([]); }}>Cambiar archivo</button>}
+          {parsed && <button type="button" className="pm-btn" style={{ marginRight: 'auto' }} disabled={busy} onClick={() => { setParsed(null); setRows([]); setExcel(null); setErr(null); }}>Cambiar archivo</button>}
           <button type="button" className="pm-btn" onClick={onClose}>Cancelar</button>
           {parsed && <button type="button" className="pm-btn primary" disabled={busy || !leafCount || !targetOk} onClick={() => void submit()}>{busy ? 'Importando…' : `Importar ${leafCount}`}</button>}
         </div>

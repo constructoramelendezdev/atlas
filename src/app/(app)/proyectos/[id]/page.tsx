@@ -78,7 +78,7 @@ export default function ProjectPage() {
               Publicar fechas{pendingCount ? <span className="pm-count">{pendingCount}</span> : null}
             </button>
           )}
-          <button type="button" className="pm-btn" onClick={() => setImporting(true)} title="Crear los ítems de diseño desde el PDF o XML de Project del proyecto">Importar cronograma</button>
+          <button type="button" className="pm-btn" onClick={() => setImporting(true)} title="Crear los ítems de diseño desde el Excel del cronograma de otra área, o el PDF o XML de Project">Importar cronograma</button>
           <button type="button" className="pm-btn primary" onClick={() => setNewModule(true)}>Nueva etapa</button>
         </div>
       </header>
