@@ -148,7 +148,6 @@ export default function Sidebar() {
           ['/mis-tareas', 'Mis tareas', 'M3 4.5l1.2 1.2L6.5 3.4M3 10l1.2 1.2 2.3-2.3M8.5 4.5h5M8.5 10h5', myOpen],
           ['/calendario', 'Calendario', 'M2.5 4h11v9.5h-11zM2.5 7h11M5.5 2.5v2.5M10.5 2.5v2.5', undefined],
           ['/actividad', 'Actividad', 'M1.5 8h3l1.8-4.5 3.4 9 1.8-4.5h3', undefined],
-          ['/asistente', 'Asistente IA', 'M7 1.8l1.2 3.4 3.4 1.2-3.4 1.2L7 11l-1.2-3.4L2.4 6.4l3.4-1.2zM12.2 9.6l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z', undefined],
         ] as [string, string, string, number | undefined][]).map(([href, label, d, n]) => (
           <Link key={href} href={href} className={`pm-nav ${path === href ? 'is-active' : ''}`} title={label}>
             {!collapsed && <span style={{ width: 16 }} />}
