@@ -66,7 +66,8 @@ function stageRows(d: PmData, projectId?: string): Row[] {
 }
 
 const TREE = '__tree';
-export default function GanttView({ projectId }: { projectId?: string }) {
+/** `embedded`: dentro de otra pantalla (Calendario), sin título propio. Comparte las vistas guardadas del cronograma general. */
+export default function GanttView({ projectId, embedded = false }: { projectId?: string; embedded?: boolean }) {
   const { data, sb, toast } = usePm();
   const KIND = projectId ? 'gantt_project' : 'gantt';
   const DEF: GView = projectId ? { ...DEFAULT, level: 'items', group: TREE, color: 'stategroup', hideDone: false } : DEFAULT;
@@ -212,9 +213,9 @@ export default function GanttView({ projectId }: { projectId?: string }) {
 
   return (
     <>
-      <header className={projectId ? 'pm-board-sub' : 'pm-header pm-board-head'}>
-        {!projectId && <h1 style={{ flex: 'none' }}>Cronograma general</h1>}
-        {projectId && <span style={{ fontSize: 12, color: 'var(--ink-3)', flex: 'none' }}>Vistas:</span>}
+      <header className={projectId || embedded ? 'pm-board-sub' : 'pm-header pm-board-head'}>
+        {!projectId && !embedded && <h1 style={{ flex: 'none' }}>Cronograma general</h1>}
+        {(projectId || embedded) && <span style={{ fontSize: 12, color: 'var(--ink-3)', flex: 'none' }}>Vistas:</span>}
         <nav className="pm-tabs" aria-label="Vistas guardadas">
           <button type="button" className="pm-tab" aria-current={!active ? 'page' : undefined} onClick={() => applyView(null)}>Predeterminada</button>
           {views.map((x) => (

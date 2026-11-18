@@ -678,3 +678,19 @@ thead .pm-fc-person{z-index:3;color:var(--ink-3)}
 .pm-bpill-list{max-height:260px;overflow:auto;display:flex;flex-direction:column}
 .pm-bpill-list label{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;font-size:12px;color:var(--ink);cursor:pointer}
 .pm-bpill-list label:hover{background:var(--field)}
+
+/* Calendario: lista lateral de pendientes del periodo visible */
+.pm-cal-wrap{display:grid;grid-template-columns:minmax(0,1fr) 300px;align-items:start;min-height:100%}
+.pm-cal-side{position:sticky;top:0;align-self:start;max-height:calc(100vh - 150px);display:flex;flex-direction:column;margin:12px 20px 20px 0;border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}
+.pm-cal-side-h{display:flex;align-items:flex-start;gap:8px;padding:12px 10px 10px 14px;border-bottom:1px solid var(--line);font-size:13px}
+.pm-cal-side-sub{font-size:11.5px;color:var(--ink-3);margin-top:2px}
+.pm-cal-side-h .pm-icon-btn{margin-left:auto;flex:none}
+.pm-cal-side-b{overflow:auto;padding:4px 6px 10px}
+.pm-cal-side-day{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:var(--ink-2);padding:10px 8px 4px;text-transform:capitalize}
+.pm-cal-side-day.late{color:var(--red)}
+.pm-cal-side-day.today{color:var(--accent)}
+.pm-cal-side-day .n{margin-left:auto;font-family:var(--mono);font-weight:400;color:var(--ink-3)}
+.pm-cal-side-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:7px;font-size:12.5px;color:var(--ink);cursor:grab;min-width:0}
+.pm-cal-side-row:hover{background:var(--hover)}
+.pm-cal-side-meta{display:block;font-size:11px;color:var(--ink-3)}
+@media (max-width:1100px){.pm-cal-wrap{grid-template-columns:minmax(0,1fr)}.pm-cal-side{position:static;max-height:none;margin:0 20px 20px}}
