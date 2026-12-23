@@ -53,7 +53,7 @@ export function GeneralSettings() {
       pm.from('calendars').select('id,workdays,is_default').eq('workspace_id', data.wsId),
     ]);
     setDomains((s.data?.value as string[]) || []);
-    const cc = (c.data || []).find((x) => x.is_default) || c.data?.[0];
+    const cc = (c.data || []).find((x: any) => x.is_default) || c.data?.[0];
     if (cc) {
       setCal({ id: cc.id, workdays: cc.workdays || [1, 2, 3, 4, 5] });
       const h = await pm.from('calendar_exceptions').select('day,name').eq('calendar_id', cc.id).eq('is_workday', false).order('day');
@@ -362,7 +362,7 @@ function AddPerson({ pmc, roleOpts, onClose }: { pmc: Pm; roleOpts: { value: str
     const pm = sb.schema('pm');
     // ¿Ya existe (también inactiva o importada sin correo)?
     const { data: all } = await pm.from('people').select('id,full_name,email,active');
-    const same = (all || []).find((p) => norm(p.full_name) === norm(f.name) || (email && (p.email || '').toLowerCase() === email));
+    const same = (all || []).find((p: any) => norm(p.full_name) === norm(f.name) || (email && (p.email || '').toLowerCase() === email));
     if (same) { setDup({ ...same, member: data.members.has(same.id) }); return; }
     setBusy(true);
     const id = crypto.randomUUID();

@@ -1,8 +1,7 @@
 'use client';
 
-// Adjuntos de un ítem: archivos (Supabase Storage, bucket privado «adjuntos»,
-// máx. 25 MB) y enlaces (SharePoint, BIM 360, Drive…). Los archivos se abren
-// con un enlace firmado que vence en 10 minutos.
+// Adjuntos de un ítem: archivos (guardados en la base, máx. 25 MB) y enlaces (SharePoint, BIM 360, Drive…). Los archivos se abren
+// por /api/archivos, que exige sesión y permiso sobre el proyecto.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { personName, usePm, type WorkItem } from '@/lib/pm/data';
@@ -11,7 +10,6 @@ import { ago } from '../Social';
 
 interface Att { id: string; kind: 'file' | 'link'; file_name: string; url: string | null; storage_path: string | null; size_bytes: number | null; mime_type: string | null; uploaded_by: string | null; created_at: string }
 const MAX = 25 * 1024 * 1024;
-const BUCKET = 'adjuntos';
 const fmtSize = (b: number | null) => (b == null ? '' : b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
 const ext = (n: string) => (n.includes('.') ? n.split('.').pop()!.slice(0, 4).toUpperCase() : 'ARCH');
 
@@ -40,10 +38,10 @@ export function Attachments({ w }: { w: WorkItem }) {
       setBusy(`Subiendo ${f.name}…`);
       const safe = f.name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w.\- ]+/g, '_');
       const path = `${w.project_id}/${w.id}/${crypto.randomUUID()}-${safe}`;
-      const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || undefined, upsert: false });
+      const up = await sb.files.upload(path, f);
       if (up.error) { toast(`No se pudo subir «${f.name}»: ${up.error.message}`); continue; }
       const ins = await pm.from('work_item_attachments').insert({ work_item_id: w.id, kind: 'file', file_name: f.name, storage_path: path, size_bytes: f.size, mime_type: f.type || null });
-      if (ins.error) { await sb.storage.from(BUCKET).remove([path]); toast(`No se pudo registrar «${f.name}»: ${ins.error.message}`); }
+      if (ins.error) { await sb.files.remove(path); toast(`No se pudo registrar «${f.name}»: ${ins.error.message}`); }
     }
     setBusy(null);
     void load();
@@ -59,17 +57,15 @@ export function Attachments({ w }: { w: WorkItem }) {
     if (error) { toast(`No se pudo agregar el enlace: ${error.message}`); return; }
     setLink({ url: '', name: '' }); setLinkMode(false); void load();
   };
-  const open = async (a: Att) => {
+  const open = (a: Att) => {
     if (a.kind === 'link' && a.url) { window.open(a.url, '_blank', 'noopener'); return; }
-    const { data: s, error } = await sb.storage.from(BUCKET).createSignedUrl(a.storage_path!, 600, { download: !(a.mime_type || '').match(/^(image\/|application\/pdf)/) ? a.file_name : undefined });
-    if (error || !s) { toast(`No se pudo abrir: ${error?.message}`); return; }
-    window.open(s.signedUrl, '_blank', 'noopener');
+    window.open(sb.files.url(a.storage_path!, a.file_name), '_blank', 'noopener');
   };
   const remove = async (a: Att) => {
     if (!window.confirm(`¿Quitar «${a.file_name}» de este ítem?`)) return;
     const { error } = await pm.from('work_item_attachments').delete().eq('id', a.id);
     if (error) { toast(`No se pudo quitar: ${error.message}`); return; }
-    if (a.storage_path) await sb.storage.from(BUCKET).remove([a.storage_path]);
+    if (a.storage_path) await sb.files.remove(a.storage_path);
     setList((l) => (l || []).filter((x) => x.id !== a.id));
   };
 
@@ -104,7 +100,7 @@ export function Attachments({ w }: { w: WorkItem }) {
         return (
           <div key={a.id} className="pm-att-row">
             <span className={`pm-att-ic ${a.kind}`}>{a.kind === 'link' ? <Icon size={12} d="M6.5 9.5a3 3 0 0 0 4.2 0l2.1-2.1a3 3 0 0 0-4.2-4.2l-.6.6M9.5 6.5a3 3 0 0 0-4.2 0L3.2 8.6a3 3 0 0 0 4.2 4.2l.6-.6" /> : ext(a.file_name)}</span>
-            <button type="button" className="pm-att-name" onClick={() => void open(a)} title={a.kind === 'link' ? a.url || '' : a.file_name}>
+            <button type="button" className="pm-att-name" onClick={() => open(a)} title={a.kind === 'link' ? a.url || '' : a.file_name}>
               <span className="truncate">{a.file_name}</span>
               <small>{a.kind === 'file' ? fmtSize(a.size_bytes) : 'enlace'} · {p ? personName(p) : '—'} · {ago(a.created_at)}</small>
             </button>

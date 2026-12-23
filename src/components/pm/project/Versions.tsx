@@ -69,7 +69,7 @@ export function Versions({ project, modules, items, pmc, L }: { project: Project
       const g = new Map(ghosts);
       for (let i = 0; i < missing.length; i += 150) {
         const r = await pm.from('work_items').select('id,name,sequence_id,module_id,class').in('id', missing.slice(i, i + 150));
-        (r.data || []).forEach((x) => g.set(x.id, x));
+        (r.data || []).forEach((x: any) => g.set(x.id, x));
       }
       missing.forEach((id) => { if (!g.has(id)) g.set(id, { name: '(ítem borrado)', sequence_id: 0, module_id: null, class: 'task' }); });
       setGhosts(g);

@@ -49,7 +49,7 @@ export default function ActivityPage() {
       const m = new Map(names);
       for (let i = 0; i < missing.length; i += 150) {
         const { data: r } = await sb.schema('pm').from('work_items').select('id,name,sequence_id,project_id,module_id').in('id', missing.slice(i, i + 150));
-        (r || []).forEach((x) => m.set(x.id, x));
+        (r || []).forEach((x: any) => m.set(x.id, x));
       }
       setNames(m);
     })();
@@ -58,7 +58,7 @@ export default function ActivityPage() {
     if (missM.length) void (async () => {
       const { data: r } = await sb.schema('pm').from('modules').select('id,module_type_id,iteration,name').in('id', missM.slice(0, 150));
       const mm = new Map(modNames);
-      (r || []).forEach((x) => mm.set(x.id, x.name || `${data.moduleTypes.find((t) => t.id === x.module_type_id)?.name || 'Etapa'}${x.iteration > 1 && x.iteration < 100 ? ` ${x.iteration}` : ''}`));
+      (r || []).forEach((x: any) => mm.set(x.id, x.name || `${data.moduleTypes.find((t) => t.id === x.module_type_id)?.name || 'Etapa'}${x.iteration > 1 && x.iteration < 100 ? ` ${x.iteration}` : ''}`));
       setModNames(mm);
     })();
   }, [rows, sb, data]); // eslint-disable-line react-hooks/exhaustive-deps

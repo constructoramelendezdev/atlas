@@ -6,22 +6,26 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "usuario": "node scripts/usuario.mjs",
+    "migrar": "node scripts/migrar-datos.mjs"
   },
   "engines": {
     "node": "22.x"
   },
   "dependencies": {
-    "@supabase/ssr": "^0.5.2",
-    "@supabase/supabase-js": "^2.45.4",
+    "bcryptjs": "^2.4.3",
     "exceljs": "^4.4.0",
     "next": "^14.2.35",
     "pdfjs-dist": "^4.2.67",
+    "pg": "^8.23.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "typescript": "^5"

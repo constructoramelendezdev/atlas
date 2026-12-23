@@ -1,7 +1,7 @@
 'use client';
 
-// Cambiar la contraseña sin correo: se confirma la actual (inicio de sesión de
-// verificación) y se guarda la nueva con auth.updateUser. No envía emails.
+// Cambiar la contraseña sin correo: el servidor confirma la
+// actual, guarda la nueva y cierra las demás sesiones. No envía emails.
 
 import { useState } from 'react';
 import { usePm } from '@/lib/pm/data';
@@ -24,20 +24,9 @@ export function ChangePassword({ onClose }: { onClose: () => void }) {
     if (pw !== pw2) { setErr('Las dos contraseñas nuevas no coinciden.'); return; }
     if (pw === cur) { setErr('La nueva contraseña debe ser distinta de la actual.'); return; }
     setBusy(true);
-    const { data: u } = await sb.auth.getUser();
-    const email = u.user?.email;
-    if (!email) { setBusy(false); setErr('Tu sesión venció. Vuelve a iniciar sesión.'); return; }
-    // Verifica la contraseña actual antes de cambiarla.
-    const check = await sb.auth.signInWithPassword({ email, password: cur });
-    if (check.error) { setBusy(false); setErr('La contraseña actual no es correcta.'); return; }
-    const { error } = await sb.auth.updateUser({ password: pw });
+    const { error } = await sb.auth.changePassword(cur, pw);
     setBusy(false);
-    if (error) {
-      setErr(/same/i.test(error.message) ? 'La nueva contraseña debe ser distinta de la actual.'
-        : /weak|short|characters/i.test(error.message) ? 'Supabase considera débil esa contraseña. Prueba una más larga.'
-        : error.message);
-      return;
-    }
+    if (error) { setErr(error.message); return; }
     toast('Contraseña actualizada');
     onClose();
   };

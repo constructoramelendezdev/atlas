@@ -3,7 +3,7 @@
 Production implementation of the **Atlas** design prototype for **Constructora
 Meléndez**: a role-based tool to track architectural projects, milestones,
 deliverables, timelines and team capacity. Built in **Next.js (App Router) +
-React + TypeScript** with a **Supabase** backend (Auth + Postgres + Row Level
+React + TypeScript** with its own backend on **PostgreSQL** (cuentas propias + Row Level
 Security).
 
 The whole UI is in **Spanish**, matching the design. Clean white surface,
@@ -27,7 +27,7 @@ architectural-red accent (`#D81E27`), Archivo + JetBrains Mono type.
 
 ## Roles & access control
 
-Access is enforced by **Supabase Row Level Security**, keyed off each user's
+Access is enforced by **PostgreSQL Row Level Security**, keyed off each user's
 `staff.access` value:
 
 | Role (`access`) | UI label | Capabilities |
@@ -48,42 +48,29 @@ Changing someone's role is done by an admin in **Ajustes** (writes to
 npm install
 ```
 
-### 2. Configure Supabase
+### 2. Conectar la base (Postgres en Dokploy)
 
-Copy `.env.example` to `.env.local` and fill in your project's **public**
-values (the anon / publishable key — never the secret key):
+1. Abre el túnel SSH en una terminal y déjala abierta:
+   ```bash
+   ssh -N -L 5433:172.19.0.3:5432 -p 65022 USUARIO@SERVIDOR
+   ```
+2. Copia `.env.example` a `.env.local` y escribe la contraseña en `DATABASE_URL`.
+   Es una variable solo del servidor: nunca le pongas el prefijo `NEXT_PUBLIC_`.
 
-```
-NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_xxx
-```
+### 3. Crear la estructura (solo en una base vacía)
 
-> ⚠️ **Never put the `sb_secret_...` service-role key in this app** or any
-> client-exposed variable — it bypasses RLS. It is only needed for one-off
-> admin scripts run outside the browser.
+Ejecuta con el usuario dueño, en orden: `db/01_esquema.sql` y `db/02_acceso.sql`.
+El segundo crea cuentas, sesiones, archivos y las políticas de permisos (RLS), que
+se aplican también al dueño de las tablas. `supabase/migrations/` queda como historia.
 
-### 3. Run the database migrations
+### 4. Cuentas
 
-In the Supabase dashboard → **SQL Editor**, run in order:
-
-1. `supabase/migrations/0001_init.sql` — tables, helper functions, RLS policies,
-   and the trigger that auto-links a `staff` row when a user signs up.
-2. `supabase/migrations/0002_seed.sql` — sample staff, projects, workflow phases
-   and templates (idempotent; safe to re-run).
-
-(Or, with the Supabase CLI: `supabase db push`.)
-
-### 4. Create your first admin
-
-Sign up through the app's `/login` screen. The signup trigger creates a `staff`
-row for you. To make yourself an admin, run once in the SQL editor:
-
-```sql
-update public.staff set access = 'admin' where email = 'you@constructora.com';
+```bash
+npm run usuario -- correo@constructoramelendez.com
 ```
 
-Pre-creating staff by email (in **Ajustes**) means that when that person signs
-up with the same email, their existing role is linked automatically.
+Crea la cuenta o le pone una contraseña temporal nueva. En una base vacía, sin datos
+por copiar, agrega `--inicial "Nombre Completo"` para crear el espacio y su administrador.
 
 ### 5. Develop
 
@@ -110,8 +97,6 @@ npm start        # serve the production build
 - Derived phases and allocations are computed client-side. If you want them
   persisted per-project, add writes for the `phases` and `allocations` tables in
   `src/lib/data/repository.ts` and read them back in `loadStore`.
-- Email confirmation is on by default in Supabase Auth; disable it in
-  Auth settings for a smoother internal-tool signup, or invite users instead.
 
 ## Project structure
 
@@ -129,9 +114,10 @@ src/
   components/           # Sidebar, Topbar, ModalLayer, Tooltips, ui tokens
   state/store.tsx       # client store: data, role, mutations, modal state
   lib/
-    supabase/           # browser + server clients
+    db/                 # conexión, sesiones y cliente de datos
     design/tokens.ts    # colors, phases, labels, constants
     data/               # types, dates, seed/build, storeOps, repository
   middleware.ts         # session refresh + route protection
-supabase/migrations/    # 0001 schema+RLS, 0002 seed
+db/                     # estructura y permisos de la base
+supabase/migrations/    # historia (Supabase)
 ```

@@ -1,32 +1,29 @@
 import { redirect } from 'next/navigation';
 import Shell from '@/components/pm/Shell';
-import { getServerSupabase } from '@/lib/supabase/server';
+import { asUser, toError } from '@/lib/db/pool';
+import { currentUser, type SessionUser } from '@/lib/db/session';
 
 export const dynamic = 'force-dynamic';
 
 // El middleware exige sesión; aquí se valida que la persona sea miembro del
 // espacio con pm.workspace_role(), la misma regla que aplican las políticas RLS.
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const sb = getServerSupabase();
-  if (!sb) redirect('/login');
-
-  const {
-    data: { user },
-  } = await sb.auth.getUser();
+  let user: SessionUser | null;
+  let role: string | null = null;
+  try {
+    user = await currentUser();
+    if (user) role = await asUser(user.id, async (c) => (await c.query('select pm.workspace_role(id)::text as role from pm.workspaces order by created_at limit 1')).rows[0]?.role ?? null, true);
+  } catch (e) {
+    return <Restricted detail={`No se pudo verificar el acceso: ${toError(e).error.message}`} />;
+  }
   if (!user) redirect('/login');
-
-  const pm = sb.schema('pm');
-  const { data: ws, error: wsErr } = await pm.from('workspaces').select('id').order('created_at').limit(1);
-  if (wsErr) return <Restricted email={user.email ?? ''} detail={`No se pudo verificar el acceso: ${wsErr.message}`} />;
-  const wsId = ws?.[0]?.id as string | undefined;
-  const { data: role } = wsId ? await pm.rpc('workspace_role', { p_workspace: wsId }) : { data: null };
   // Cualquier miembro activo del espacio entra; lo que puede ver y editar lo deciden las políticas RLS.
-  if (!role) return <Restricted email={user.email ?? ''} />;
+  if (!role) return <Restricted email={user.email} />;
 
   return <Shell>{children}</Shell>;
 }
 
-function Restricted({ email, detail }: { email: string; detail?: string }) {
+function Restricted({ email, detail }: { email?: string; detail?: string }) {
   return (
     <div
       style={{
@@ -49,11 +46,13 @@ function Restricted({ email, detail }: { email: string; detail?: string }) {
           boxShadow: '0 24px 70px rgba(0,0,0,.10)',
         }}
       >
-        <div style={{ fontSize: 18, fontWeight: 800, marginBottom: 8 }}>Acceso restringido</div>
-        <div style={{ fontSize: 13.5, color: '#55524c', lineHeight: 1.55, marginBottom: 18 }}>
-          Tu cuenta <b>{email}</b> quedó registrada, pero todavía no es miembro del espacio de
-          trabajo. Pide a un administrador que te agregue en Ajustes › Personal con este mismo correo.
-        </div>
+        <div style={{ fontSize: 18, fontWeight: 800, marginBottom: 8 }}>{email ? 'Acceso restringido' : 'ATLAS no está disponible'}</div>
+        {email && (
+          <div style={{ fontSize: 13.5, color: '#55524c', lineHeight: 1.55, marginBottom: 18 }}>
+            Tu cuenta <b>{email}</b> existe, pero todavía no es miembro del espacio de
+            trabajo. Pide a un administrador que te agregue en Ajustes › Personal con este mismo correo.
+          </div>
+        )}
         {detail && (
           <div style={{ fontSize: 11.5, color: '#A8121A', background: '#FCE7E8', borderRadius: 8, padding: '9px 12px', marginBottom: 16 }}>
             {detail}

@@ -6,8 +6,7 @@
 // Toda escritura pasa por RLS en la base; aquí solo se refleja en pantalla.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
-import { getBrowserSupabase } from '@/lib/supabase/client';
+import { getDb, type DbClient } from '@/lib/db/client';
 import { migrateWidgetConfig } from './migrations';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -183,7 +182,7 @@ export function friendlyDbError(msg: string) {
   return rule ? DB_RULES[rule] : msg;
 }
 
-async function loadAll(sb: SupabaseClient): Promise<PmData> {
+async function loadAll(sb: DbClient): Promise<PmData> {
   const truncated: string[] = [];
   const pm = sb.schema('pm');
   const ws = (await q(pm.from('workspaces').select('id').order('created_at').limit(1)))[0];
@@ -287,12 +286,12 @@ interface Ctx {
   error: string | null;
   loading: boolean;
   reload: () => Promise<void>;
-  sb: SupabaseClient | null;
+  sb: DbClient | null;
   toasts: Toast[];
   toast: (msg: string, undo?: () => void) => void;
   dismiss: (id: number) => void;
   /** Escritura optimista: aplica `local` y luego `remote`; si falla, recarga y avisa. */
-  mutate: (local: (d: PmData) => void, remote: (pm: ReturnType<SupabaseClient['schema']>) => PromiseLike<{ error: any }>, errorLabel: string) => Promise<boolean>;
+  mutate: (local: (d: PmData) => void, remote: (pm: ReturnType<DbClient['schema']>) => PromiseLike<{ error: any }>, errorLabel: string) => Promise<boolean>;
   /**
    * Guarda cambios en una fila verificando que nadie la haya cambiado desde
    * que se cargó (columna updated_at). Si hubo cambio ajeno, no escribe,
@@ -322,8 +321,8 @@ const FIELD_NAME: Record<string, string> = {
 const PmContext = createContext<Ctx | null>(null);
 
 export function PmProvider({ children }: { children: React.ReactNode }) {
-  const sbRef = useRef<SupabaseClient | null>(null);
-  if (sbRef.current === null) sbRef.current = getBrowserSupabase();
+  const sbRef = useRef<DbClient | null>(null);
+  if (sbRef.current === null) sbRef.current = getDb();
   const sb = sbRef.current;
   const [data, setData] = useState<PmData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -349,7 +348,7 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
   }, [dismiss]);
 
   const reload = useCallback(async () => {
-    if (!sb) { setError('Supabase no está configurado.'); setLoading(false); return; }
+    if (!sb) { setError('La base de datos no está configurada.'); setLoading(false); return; }
     try {
       const fresh = await loadAll(sb);
       // No pisar filas que se guardaron mientras esta lectura estaba en curso.
@@ -527,28 +526,13 @@ export function PmProvider({ children }: { children: React.ReactNode }) {
     if (err) toast(`No se pudo marcar: ${err.message}`);
   }, [sb, toast]);
 
-  // Avisos en tiempo real (Supabase Realtime sobre pm.notifications; la RLS deja pasar solo los propios).
-  // Si el canal no conecta, la bandeja vuelve a consultarse cada minuto; con el canal activo basta un
-  // repaso cada 5 minutos por si se perdió algún evento.
-  const meId = data?.me?.id ?? null;
-  const [live, setLive] = useState(false);
+  // Avisos: la bandeja se consulta cada 30 segundos mientras la pestaña está visible, y al volver a ella.
   useEffect(() => {
-    if (!sb || !meId) return;
-    let t: number | undefined;
-    const bump = () => { window.clearTimeout(t); t = window.setTimeout(() => void refreshNotifications(), 400); };
-    const ch = sb.channel(`pm-notifications-${meId}`)
-      .on('postgres_changes', { event: '*', schema: 'pm', table: 'notifications', filter: `recipient_id=eq.${meId}` }, bump)
-      .subscribe((status) => {
-        const ok = status === 'SUBSCRIBED';
-        setLive(ok);
-        if (ok) bump(); // al (re)conectar, se ponen al día los que llegaron mientras tanto
-      });
-    return () => { window.clearTimeout(t); setLive(false); void sb.removeChannel(ch); };
-  }, [sb, meId, refreshNotifications]);
-  useEffect(() => {
-    const t = window.setInterval(() => { if (document.visibilityState === 'visible') void refreshNotifications(); }, live ? 300000 : 60000);
-    return () => window.clearInterval(t);
-  }, [refreshNotifications, live]);
+    const tick = () => { if (document.visibilityState === 'visible') void refreshNotifications(); };
+    const t = window.setInterval(tick, 30000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { window.clearInterval(t); document.removeEventListener('visibilitychange', tick); };
+  }, [refreshNotifications]);
 
   const value = useMemo(() => ({ data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject, toggleFavorite, refreshNotifications, markRead, undo }),
     [data, error, loading, reload, sb, toasts, toast, dismiss, mutate, saveRow, rpc, refreshProject, toggleFavorite, refreshNotifications, markRead, undo]);
